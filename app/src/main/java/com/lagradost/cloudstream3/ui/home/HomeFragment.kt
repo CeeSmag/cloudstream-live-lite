@@ -44,6 +44,9 @@ class HomeFragment : Fragment() {
     private var hasAppliedInitialTvFocus = false
     private var views: GuideViews? = null
     private var isWideGuide: Boolean = false
+    private val tvKeyListener: (Pair<KeyEvent?, Boolean>) -> Boolean = { (event, _) ->
+        handleTvKeyEvent(event)
+    }
 
     private class GuideViews(root: View) {
         val providerChip: View = root.findViewById(R.id.live_provider_chip)
@@ -219,9 +222,7 @@ class HomeFragment : Fragment() {
             activity?.showSystemUI()
         }
         if (isWideGuide) {
-            CommonActivity.keyEventListener = { (event, _) ->
-                handleTvKeyEvent(event)
-            }
+            CommonActivity.keyEventListener = tvKeyListener
         }
         if (homeViewModel.homeState.value !is HomeViewModel.HomeState.Ready) {
             homeViewModel.loadHome(forceReload = false)
@@ -230,7 +231,7 @@ class HomeFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
-        if (isWideGuide) {
+        if (CommonActivity.keyEventListener === tvKeyListener) {
             CommonActivity.keyEventListener = null
         }
     }
@@ -803,7 +804,7 @@ class HomeFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        if (isWideGuide) {
+        if (CommonActivity.keyEventListener === tvKeyListener) {
             CommonActivity.keyEventListener = null
         }
         groupAdapter = null

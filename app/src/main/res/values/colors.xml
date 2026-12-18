@@ -134,8 +134,9 @@
     <color name="obsidian_input_bg">#0A0E17</color>
     <color name="obsidian_input_focused">#101626</color>
     <color name="obsidian_nav_bg">#F00B101D</color>
-    <color name="obsidian_overlay_bg">#E605070C</color>
+    <color name="obsidian_overlay_bg">#B005070C</color>
     <color name="obsidian_glass_pill">#A60B101D</color>
+    <color name="obsidian_player_pill">#590B101D</color>
 
     <color name="obsidian_text">#F4F6FB</color>
     <color name="obsidian_text_secondary">#CFD6E6</color>

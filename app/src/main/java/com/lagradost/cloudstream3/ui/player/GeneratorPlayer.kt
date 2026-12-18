@@ -60,9 +60,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 ) {
     companion object {
         private const val TAG = "LivePlayer"
-        private const val CONTROLS_AUTO_HIDE_MS = 3_500L
+        private const val CONTROLS_AUTO_HIDE_MS = 2_500L
         private const val ZAP_DEBOUNCE_MS = 250L
-        private const val ZAP_TOAST_MS = 1_800L
+        private const val ZAP_TOAST_MS = 1_500L
 
         @Volatile
         private var lastGenerator: RepoLinkGenerator? = null
@@ -94,6 +94,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private var userPaused = false
     private var loadGeneration = 0
     private var overlayHighlightIndex = 0
+    private val playerKeyListener: (Pair<KeyEvent?, Boolean>) -> Boolean = { (event, handled) ->
+        handleKeyEvent(event, handled)
+    }
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideControlsRunnable = Runnable {
@@ -264,9 +267,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             reloadChannelLinks(clearCache = true)
         }
 
-        CommonActivity.keyEventListener = { (event, handled) ->
-            handleKeyEvent(event, handled)
-        }
+        CommonActivity.keyEventListener = playerKeyListener
 
         userPaused = false
         reloadChannelLinks(clearCache = false)
@@ -336,16 +337,16 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val b = binding ?: return
         b.playerChannelOverlay.isVisible = visible
         b.playerChannelsBtn.isSelected = visible
+        uiHandler.removeCallbacks(hideControlsRunnable)
+        b.playerControlsOverlay.isVisible = false
         if (visible) {
-            uiHandler.removeCallbacks(hideControlsRunnable)
-            b.playerControlsOverlay.isVisible = false
             refreshOverlayList()
             val targetIdx = generator?.currentIndex ?: 0
             overlayHighlightIndex = targetIdx
             b.playerOverlayRecycler.scrollToPosition(targetIdx)
             b.playerOverlayRecycler.post { focusOverlayPosition(targetIdx) }
         } else {
-            showControls(autoHide = true)
+            b.playerOverlayRecycler.clearFocus()
         }
     }
 
@@ -385,7 +386,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     private fun showZapToast(text: String) {
         val b = binding ?: return
-        b.playerZapText.text = text
+        b.playerZapToast.text = text
         b.playerZapToast.isVisible = true
         uiHandler.removeCallbacks(hideZapToastRunnable)
         uiHandler.postDelayed(hideZapToastRunnable, ZAP_TOAST_MS)
@@ -499,9 +500,30 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
                 if (!controlsVisible) {
-                    showControls(autoHide = true)
-                    b.playerPlayPauseBtn.requestFocus()
-                    true
+                    return when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            setChannelOverlayVisible(true)
+                            true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            zapChannel(+1)
+                            true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            zapChannel(-1)
+                            true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            showControls(autoHide = true)
+                            b.playerPlayPauseBtn.requestFocus()
+                            true
+                        }
+
+                        else -> false
+                    }
                 } else {
                     scheduleAutoHide()
                     false
@@ -740,6 +762,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     override fun onResume() {
         super.onResume()
+        CommonActivity.keyEventListener = playerKeyListener
         if (!userPaused) {
             if (exoPlayer != null) {
                 exoPlayer?.playWhenReady = true
@@ -752,6 +775,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     override fun onPause() {
         super.onPause()
+        if (CommonActivity.keyEventListener === playerKeyListener) {
+            CommonActivity.keyEventListener = null
+        }
         exoPlayer?.pause()
     }
 
@@ -772,7 +798,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         uiHandler.removeCallbacks(hideZapToastRunnable)
         uiHandler.removeCallbacks(pendingZapRunnable)
         loadLinksJob?.cancel()
-        CommonActivity.keyEventListener = null
+        if (CommonActivity.keyEventListener === playerKeyListener) {
+            CommonActivity.keyEventListener = null
+        }
         overlayAdapter = null
         releasePlayer()
         restorePhoneOrientation()

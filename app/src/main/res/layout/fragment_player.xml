@@ -16,90 +16,71 @@
         app:surface_type="surface_view"
         app:use_controller="false" />
 
-    <!-- Center Loading Indicator -->
+    <!-- Subtle Center Loading Indicator -->
     <ProgressBar
         android:id="@+id/player_loading"
-        android:layout_width="50dp"
-        android:layout_height="50dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_gravity="center"
-        android:indeterminateTint="@color/obsidian_accent"
+        android:indeterminateTint="@color/obsidian_accent_hi"
         android:visibility="visible" />
 
-    <!-- Top-Center Channel Zap Toast (shown briefly on CH+/CH- or channel switch) -->
-    <LinearLayout
+    <!-- Minimal Translucent Channel Zap Pill (no LIVE badge) -->
+    <TextView
         android:id="@+id/player_zap_toast"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="24dp"
-        android:background="@drawable/bg_glass_chip"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:layout_marginTop="20dp"
+        android:background="@drawable/bg_player_btn"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:paddingHorizontal="14dp"
-        android:paddingVertical="8dp"
+        android:paddingVertical="7dp"
+        android:textColor="@color/obsidian_text"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
         android:visibility="gone"
-        tools:visibility="visible">
+        tools:text="CH 01 · Al Jazeera"
+        tools:visibility="visible" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="20dp"
-            android:background="@drawable/bg_live_pill"
-            android:gravity="center"
-            android:paddingHorizontal="8dp"
-            android:text="● LIVE"
-            android:textColor="@android:color/white"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/player_zap_text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/obsidian_text"
-            android:textSize="14.5sp"
-            android:textStyle="bold"
-            tools:text="CH 01 · Al Jazeera" />
-    </LinearLayout>
-
-    <!-- Deep Obsidian Borderless Top & Bottom Player Controls -->
+    <!-- Clean, Ultra-Translucent Top & Bottom Player Controls (hidden by default on launch) -->
     <FrameLayout
         android:id="@+id/player_controls_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="visible">
+        android:visibility="gone"
+        tools:visibility="visible">
 
-        <!-- Top Gradient Bar -->
+        <!-- Top Subtle Gradient Bar -->
         <LinearLayout
             android:id="@+id/player_top_bar"
             android:layout_width="match_parent"
-            android:layout_height="88dp"
+            android:layout_height="68dp"
             android:layout_gravity="top"
             android:background="@drawable/bg_player_top_scrim"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="14dp"
-            android:paddingBottom="12dp">
+            android:paddingHorizontal="18dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="8dp">
 
             <ImageButton
                 android:id="@+id/player_back_btn"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:background="@drawable/bg_player_btn"
                 android:contentDescription="@string/go_back"
                 android:focusable="true"
                 android:nextFocusDown="@+id/player_play_pause_btn"
-                android:padding="9dp"
+                android:padding="8dp"
                 android:src="@drawable/ic_baseline_arrow_back_24"
                 app:tint="@color/obsidian_text" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="14dp"
+                android:layout_marginHorizontal="12dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -110,7 +91,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/obsidian_text"
-                    android:textSize="16.5sp"
+                    android:textSize="15sp"
                     android:textStyle="bold"
                     tools:text="CH 01 · Al Jazeera" />
 
@@ -120,72 +101,58 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textColor="@color/obsidian_muted"
-                    android:textSize="12.5sp"
-                    tools:text="1080p · Stream 1/3" />
+                    android:textColor="#B8CFD6E6"
+                    android:textSize="11.5sp"
+                    tools:text="1080p · 1/3" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/player_sources_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:background="@drawable/bg_player_btn"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:nextFocusDown="@+id/player_reload_btn"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/pick_source"
                 android:textColor="@color/obsidian_text"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Bottom Gradient Bar (Play/Pause + ● LIVE pill + Channels + CH-/CH+ + Resize + Reload) -->
+        <!-- Bottom Subtle Gradient Bar (no LIVE badge, compact translucent controls) -->
         <LinearLayout
             android:id="@+id/player_bottom_bar"
             android:layout_width="match_parent"
-            android:layout_height="104dp"
+            android:layout_height="76dp"
             android:layout_gravity="bottom"
             android:background="@drawable/bg_player_bottom_scrim"
             android:gravity="bottom|center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="20dp"
-            android:paddingBottom="18dp">
+            android:paddingHorizontal="18dp"
+            android:paddingBottom="14dp">
 
             <ImageButton
                 android:id="@+id/player_play_pause_btn"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:background="@drawable/bg_player_btn_accent"
                 android:contentDescription="@string/play_livestream_button"
                 android:focusable="true"
                 android:nextFocusRight="@+id/player_channels_btn"
                 android:nextFocusUp="@+id/player_back_btn"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_baseline_pause_24"
                 app:tint="@android:color/white" />
 
-            <TextView
-                android:id="@+id/player_live_badge"
-                android:layout_width="wrap_content"
-                android:layout_height="26dp"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/bg_live_pill"
-                android:gravity="center"
-                android:letterSpacing="0.06"
-                android:paddingHorizontal="11dp"
-                android:text="● LIVE"
-                android:textColor="@android:color/white"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-
             <LinearLayout
                 android:id="@+id/player_channels_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginStart="10dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/bg_player_btn"
                 android:clickable="true"
                 android:focusable="true"
@@ -194,11 +161,11 @@
                 android:nextFocusRight="@+id/player_prev_ch_btn"
                 android:nextFocusUp="@+id/player_back_btn"
                 android:orientation="horizontal"
-                android:paddingHorizontal="12dp">
+                android:paddingHorizontal="11dp">
 
                 <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
+                    android:layout_width="15dp"
+                    android:layout_height="15dp"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_baseline_tv_24"
                     app:tint="@color/obsidian_text" />
@@ -209,15 +176,15 @@
                     android:layout_marginStart="6dp"
                     android:text="Channels"
                     android:textColor="@color/obsidian_text"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/player_prev_ch_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_player_btn"
                 android:clickable="true"
                 android:focusable="true"
@@ -225,16 +192,16 @@
                 android:nextFocusLeft="@+id/player_channels_btn"
                 android:nextFocusRight="@+id/player_next_ch_btn"
                 android:nextFocusUp="@+id/player_back_btn"
-                android:paddingHorizontal="11dp"
+                android:paddingHorizontal="10dp"
                 android:text="CH −"
                 android:textColor="@color/obsidian_text"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/player_next_ch_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_player_btn"
                 android:clickable="true"
@@ -243,10 +210,10 @@
                 android:nextFocusLeft="@+id/player_prev_ch_btn"
                 android:nextFocusRight="@+id/player_resize_btn"
                 android:nextFocusUp="@+id/player_back_btn"
-                android:paddingHorizontal="11dp"
+                android:paddingHorizontal="10dp"
                 android:text="CH +"
                 android:textColor="@color/obsidian_text"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <View
@@ -257,7 +224,7 @@
             <TextView
                 android:id="@+id/player_resize_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_player_btn"
                 android:clickable="true"
@@ -266,32 +233,32 @@
                 android:nextFocusLeft="@+id/player_next_ch_btn"
                 android:nextFocusRight="@+id/player_reload_btn"
                 android:nextFocusUp="@+id/player_sources_btn"
-                android:paddingHorizontal="12dp"
+                android:paddingHorizontal="11dp"
                 android:text="Fit"
                 android:textColor="@color/obsidian_text"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/player_reload_btn"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_player_btn"
                 android:contentDescription="@string/reload_error"
                 android:focusable="true"
                 android:nextFocusLeft="@+id/player_resize_btn"
                 android:nextFocusUp="@+id/player_sources_btn"
-                android:padding="9dp"
+                android:padding="8dp"
                 android:src="@drawable/ic_refresh"
                 app:tint="@color/obsidian_text" />
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Slide-Over Right Channel Overlay (cloudstream-rs channel_overlay.slint) -->
+    <!-- Translucent Slide-Over Channel List (UP on live stream opens; LEFT closes back to stream) -->
     <LinearLayout
         android:id="@+id/player_channel_overlay"
-        android:layout_width="330dp"
+        android:layout_width="300dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:background="@color/obsidian_overlay_bg"
@@ -299,14 +266,14 @@
         android:descendantFocusability="afterDescendants"
         android:focusable="false"
         android:orientation="vertical"
-        android:padding="16dp"
+        android:padding="14dp"
         android:visibility="gone"
         tools:visibility="gone">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -320,20 +287,20 @@
                 android:maxLines="1"
                 android:text="CHANNELS"
                 android:textAllCaps="true"
-                android:textColor="@color/obsidian_muted"
+                android:textColor="@color/obsidian_text_secondary"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/player_overlay_close_btn"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Close"
                 android:focusable="true"
                 android:padding="6dp"
                 android:src="@drawable/ic_baseline_close_24"
-                app:tint="@color/obsidian_muted" />
+                app:tint="@color/obsidian_text_secondary" />
         </LinearLayout>
 
         <androidx.recyclerview.widget.RecyclerView
@@ -346,19 +313,5 @@
             android:focusable="false"
             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
             tools:listitem="@layout/item_live_channel_row" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="8dp"
-            android:background="@color/obsidian_divider" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="↑↓ choose  ·  Enter switch  ·  Back close  ·  CH+/CH− zap"
-            android:textColor="@color/obsidian_muted"
-            android:textSize="11sp" />
     </LinearLayout>
 </FrameLayout>
