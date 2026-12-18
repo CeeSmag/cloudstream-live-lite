@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/group_chip_title"
+    android:layout_width="wrap_content"
+    android:layout_height="34dp"
+    android:layout_marginEnd="7dp"
+    android:background="@drawable/bg_group_chip"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:paddingHorizontal="14dp"
+    android:textColor="@color/obsidian_text_secondary"
+    android:textSize="13sp"
+    android:textStyle="bold"
+    tools:text="أخبار" />

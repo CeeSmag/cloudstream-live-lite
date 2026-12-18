@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:layout_marginBottom="4dp"
+    android:background="@drawable/bg_channel_row"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="10dp">
+
+    <TextView
+        android:id="@+id/channel_number"
+        android:layout_width="30dp"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical|start"
+        android:textColor="@color/obsidian_muted"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        tools:text="01" />
+
+    <FrameLayout
+        android:layout_width="60dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_logo_frame"
+        android:clipToOutline="true"
+        android:padding="3dp">
+
+        <ImageView
+            android:id="@+id/channel_logo_fallback"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_baseline_tv_24"
+            app:tint="@color/obsidian_muted" />
+
+        <ImageView
+            android:id="@+id/channel_logo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/channel_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/obsidian_text"
+            android:textSize="14sp"
+            tools:text="Al Jazeera" />
+
+        <TextView
+            android:id="@+id/channel_group_sub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/obsidian_muted"
+            android:textSize="11.5sp"
+            android:visibility="gone"
+            tools:text="أخبار"
+            tools:visibility="visible" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/channel_playing_dot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_playing_dot"
+        android:visibility="gone"
+        tools:visibility="visible" />
+
+    <ImageButton
+        android:id="@+id/channel_fav_btn"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="4dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Favourite"
+        android:focusable="false"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_baseline_star_border_24"
+        android:visibility="gone"
+        app:tint="@color/obsidian_muted"
+        tools:visibility="visible" />
+</LinearLayout>
