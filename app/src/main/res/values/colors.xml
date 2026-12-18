@@ -123,39 +123,41 @@
     <color name="colorTestWarning">#FF9800</color>
     <color name="playIconBackground">#B3000000</color>
 
-    <!-- Deep Obsidian Cinema (cloudstream-rs Live TV Theme) -->
-    <color name="obsidian_bg">#080B12</color>
-    <color name="obsidian_bg_top">#0F1628</color>
-    <color name="obsidian_bg_mid">#090D16</color>
-    <color name="obsidian_panel">#121723</color>
-    <color name="obsidian_panel_glass">#D8131926</color>
-    <color name="obsidian_panel_hi">#1B2336</color>
-    <color name="obsidian_card">#0F141F</color>
-    <color name="obsidian_input_bg">#0A0E17</color>
-    <color name="obsidian_input_focused">#101626</color>
-    <color name="obsidian_nav_bg">#F00B101D</color>
-    <color name="obsidian_overlay_bg">#B005070C</color>
-    <color name="obsidian_glass_pill">#A60B101D</color>
-    <color name="obsidian_player_pill">#590B101D</color>
+    <!-- Matte Dark-Room Palette (Zero Glow, Low Glare — Smart TV Interface) -->
+    <color name="obsidian_bg">#121315</color>
+    <color name="obsidian_bg_top">#15171A</color>
+    <color name="obsidian_bg_mid">#131517</color>
+    <color name="obsidian_panel">#17191C</color>
+    <color name="obsidian_panel_glass">#17191C</color>
+    <color name="obsidian_panel_hi">#1C1F23</color>
+    <color name="obsidian_focus_fill">#252930</color>
+    <color name="obsidian_card">#1C1F23</color>
+    <color name="obsidian_input_bg">#17191C</color>
+    <color name="obsidian_input_focused">#252930</color>
+    <color name="obsidian_nav_bg">#17191C</color>
+    <color name="obsidian_overlay_bg">#CC141619</color>
+    <color name="obsidian_glass_pill">#1C1F23</color>
+    <color name="obsidian_player_pill">#78141619</color>
 
-    <color name="obsidian_text">#F4F6FB</color>
-    <color name="obsidian_text_secondary">#CFD6E6</color>
-    <color name="obsidian_muted">#8C96AB</color>
+    <color name="obsidian_text">#E0E2E6</color>
+    <color name="obsidian_text_secondary">#8B9099</color>
+    <color name="obsidian_muted">#5F646D</color>
 
-    <color name="obsidian_accent">#5B8CFF</color>
-    <color name="obsidian_accent_hi">#7AA3FF</color>
-    <color name="obsidian_accent_soft">#245B8CFF</color>
-    <color name="obsidian_accent_border">#665B8CFF</color>
-    <color name="obsidian_danger">#EF5F6D</color>
-    <color name="obsidian_live_red">#D9E5484D</color>
-    <color name="obsidian_ok">#3ECF8E</color>
-    <color name="obsidian_warn">#F5B942</color>
+    <color name="obsidian_accent">#C4B89B</color>
+    <color name="obsidian_accent_hi">#D4C9AE</color>
+    <color name="obsidian_accent_alt">#9AA8B8</color>
+    <color name="obsidian_accent_soft">#24C4B89B</color>
+    <color name="obsidian_accent_border">#59C4B89B</color>
+    <color name="obsidian_danger">#B55D5D</color>
+    <color name="obsidian_live_red">#D1121315</color>
+    <color name="obsidian_ok">#7FA88A</color>
+    <color name="obsidian_warn">#C4B89B</color>
 
-    <color name="obsidian_focus_ring">#EBFFFFFF</color>
-    <color name="obsidian_border">#16FFFFFF</color>
-    <color name="obsidian_border_hi">#29FFFFFF</color>
-    <color name="obsidian_divider">#0EFFFFFF</color>
-    <color name="obsidian_btn_primary">#EEF2FF</color>
-    <color name="obsidian_logo_frame">#10FFFFFF</color>
-    <color name="obsidian_logo_stage">#0AFFFFFF</color>
+    <color name="obsidian_focus_ring">#C4B89B</color>
+    <color name="obsidian_border">#0FFFFFFF</color>
+    <color name="obsidian_border_hi">#1CFFFFFF</color>
+    <color name="obsidian_divider">#0FFFFFFF</color>
+    <color name="obsidian_btn_primary">#C4B89B</color>
+    <color name="obsidian_logo_frame">#22252B</color>
+    <color name="obsidian_logo_stage">#0D0E10</color>
 </resources>

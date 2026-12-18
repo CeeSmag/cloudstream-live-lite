@@ -83,16 +83,6 @@ class LiveGroupAdapter(
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) onGroupSelected(pos)
         }
-        if (!isChipMode) {
-            holder.itemView.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    val pos = holder.bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION && pos != selectedIndex) {
-                        onGroupSelected(pos)
-                    }
-                }
-            }
-        }
     }
 
     class GroupViewHolder(view: View, private val isChipMode: Boolean) : RecyclerView.ViewHolder(view) {
@@ -111,9 +101,10 @@ class LiveGroupAdapter(
                 titleView.setTextColor(
                     ContextCompat.getColor(
                         ctx,
-                        if (selected) R.color.obsidian_accent_hi else R.color.obsidian_text_secondary
+                        if (selected) R.color.obsidian_accent else R.color.obsidian_text_secondary
                     )
                 )
+                titleView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             } else {
                 titleView.setTextColor(
                     ContextCompat.getColor(
@@ -126,7 +117,7 @@ class LiveGroupAdapter(
                 countView?.setTextColor(
                     ContextCompat.getColor(
                         ctx,
-                        if (selected) R.color.obsidian_accent_hi else R.color.obsidian_muted
+                        if (selected) R.color.obsidian_accent else R.color.obsidian_muted
                     )
                 )
             }
@@ -196,7 +187,7 @@ class LiveChannelAdapter(
                 items.indexOfFirst { it.url == playing }.takeIf { it >= 0 }?.let(changed::add)
             }
         }
-        if (showFavouriteToggle && oldFavs != favourites) {
+        if (oldFavs != favourites) {
             val toggled = (oldFavs - favourites) + (favourites - oldFavs)
             items.forEachIndexed { idx, ch ->
                 if (ch.url in toggled) changed.add(idx)
@@ -281,6 +272,7 @@ class LiveChannelAdapter(
         private val nameText: TextView = view.findViewById(R.id.channel_name)
         private val groupSubText: TextView = view.findViewById(R.id.channel_group_sub)
         private val playingDot: View = view.findViewById(R.id.channel_playing_dot)
+        private val favIndicator: ImageView = view.findViewById(R.id.channel_fav_indicator)
         val favBtn: ImageButton = view.findViewById(R.id.channel_fav_btn)
 
         private var loadedLogoUrl: String? = null
@@ -292,9 +284,17 @@ class LiveChannelAdapter(
             showFavouriteToggle: Boolean,
         ) {
             val ctx = itemView.context
-            itemView.isSelected = selected || playing
-            nameText.setTypeface(null, if (selected || playing) Typeface.BOLD else Typeface.NORMAL)
+            val active = selected || playing
+            itemView.isSelected = active
+            numText.setTextColor(
+                ContextCompat.getColor(
+                    ctx,
+                    if (active) R.color.obsidian_accent else R.color.obsidian_muted
+                )
+            )
+            nameText.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
             playingDot.isVisible = playing
+            favIndicator.isVisible = !showFavouriteToggle && isFavourite
 
             favBtn.isVisible = showFavouriteToggle
             if (showFavouriteToggle) {
@@ -304,7 +304,7 @@ class LiveChannelAdapter(
                 favBtn.setColorFilter(
                     ContextCompat.getColor(
                         ctx,
-                        if (isFavourite) R.color.obsidian_warn else R.color.obsidian_muted
+                        if (isFavourite) R.color.obsidian_accent else R.color.obsidian_muted
                     )
                 )
             }

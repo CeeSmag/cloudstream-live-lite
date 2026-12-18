@@ -96,12 +96,21 @@ class PluginAdapter(
 
         binding.nsfwMarker.isVisible = metadata.tvTypes?.contains(TvType.NSFW.name) ?: false
         binding.actionButton.setImageResource(drawableInt)
+        binding.actionButton.setColorFilter(
+            androidx.core.content.ContextCompat.getColor(
+                itemView.context,
+                if (item.isDownloaded) R.color.obsidian_text_secondary else R.color.obsidian_accent
+            )
+        )
 
         binding.actionButton.setOnClickListener {
             iconClickCallback.invoke(item.pluginWrapper)
         }
         itemView.setOnClickListener {
-            if (isLocal) return@setOnClickListener
+            if (isLayout(TV) || isLocal) {
+                iconClickCallback.invoke(item.pluginWrapper)
+                return@setOnClickListener
+            }
 
             val sheet = PluginDetailsFragment(item)
             val activity = itemView.context.getActivity() as AppCompatActivity

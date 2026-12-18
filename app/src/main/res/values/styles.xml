@@ -87,6 +87,9 @@
         <item name="iconColor">@color/obsidian_muted</item>
         <item name="colorPrimary">@color/obsidian_accent</item>
         <item name="android:colorPrimary">@color/obsidian_accent</item>
+        <item name="colorOnPrimary">@color/obsidian_bg</item>
+        <item name="colorSecondaryContainer">@color/obsidian_accent_soft</item>
+        <item name="colorOnSecondaryContainer">@color/obsidian_accent</item>
         <item name="colorAccent">@color/obsidian_accent_hi</item>
         <item name="android:colorAccent">@color/obsidian_accent_hi</item>
     </style>
@@ -767,6 +770,7 @@
     <!-- https://github.com/material-components/material-components-android/blob/4e4e8f3388beb7e82a87cb67142aa34444a79740/lib/java/com/google/android/material/navigation/res/values/attrs.xml#L129 -->
     <!-- https://developer.android.com/design/ui/tv/guides/components/navigation-drawer -->
     <style name="CustomIndicator" parent="Widget.Material3Expressive.NavigationRailView.ActiveIndicator">
+        <item name="android:color">@color/obsidian_accent_soft</item>
         <item name="expandedHeight">48dp</item>
         <item name="expandedWidth">180dp</item>
         <item name="android:height">48dp</item>
@@ -774,6 +778,10 @@
 
         <item name="expandedActiveIndicatorPaddingTop">0dp</item>
         <item name="expandedActiveIndicatorPaddingBottom">0dp</item>
+    </style>
+
+    <style name="ObsidianNavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">@color/obsidian_accent_soft</item>
     </style>
 
     <style name="BlackButton" parent="NiceButton">
@@ -822,10 +830,11 @@
     <style name="ExtendedFloatingActionButton">
         <item name="elevation">0dp</item>
         <item name="android:textStyle">bold</item>
-        <item name="backgroundTint">?attr/primaryGrayBackground</item>
-        <item name="tint">?attr/colorPrimary</item>
-        <item name="textColor">?attr/colorPrimary</item>
-        <item name="iconTint">?attr/textColor</item>
+        <item name="backgroundTint">@color/obsidian_accent</item>
+        <item name="tint">@color/obsidian_bg</item>
+        <item name="textColor">@color/obsidian_bg</item>
+        <item name="android:textColor">@color/obsidian_bg</item>
+        <item name="iconTint">@color/obsidian_bg</item>
         <item name="android:layout_margin">16dp</item>
         <item name="android:layout_gravity">end|bottom</item>
         <item name="textAllCaps">false</item>

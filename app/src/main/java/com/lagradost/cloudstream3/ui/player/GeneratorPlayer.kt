@@ -412,9 +412,28 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             }
 
             KeyEvent.KEYCODE_C,
-            KeyEvent.KEYCODE_MENU,
             KeyEvent.KEYCODE_GUIDE -> {
                 setChannelOverlayVisible(!channelOverlayOpen)
+                true
+            }
+
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_INFO -> {
+                if (channelOverlayOpen) {
+                    setChannelOverlayVisible(false)
+                }
+                if (controlsVisible) {
+                    uiHandler.removeCallbacks(hideControlsRunnable)
+                    b.playerControlsOverlay.isVisible = false
+                } else {
+                    showControls(autoHide = true)
+                    b.playerPlayPauseBtn.requestFocus()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                b.playerPlayPauseBtn.performClick()
                 true
             }
 
@@ -439,8 +458,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (channelOverlayOpen) {
                     val focused = activity?.currentFocus
                     val itemView = focused?.let { b.playerOverlayRecycler.findContainingItemView(it) }
@@ -457,8 +475,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     return false
                 }
                 if (!controlsVisible) {
-                    showControls(autoHide = true)
-                    b.playerPlayPauseBtn.requestFocus()
+                    // Classic Live TV / IPTV: OK opens the Channel List drawer
+                    setChannelOverlayVisible(true)
                     true
                 } else {
                     scheduleAutoHide()
@@ -500,23 +518,21 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
                 if (!controlsVisible) {
+                    // Classic Live TV / IPTV Standard:
+                    // UP/DOWN = Next/Prev channel, OK = Channel List, LEFT/RIGHT = Player Controls
                     return when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            setChannelOverlayVisible(true)
-                            true
-                        }
-
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             zapChannel(+1)
                             true
                         }
 
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
                             zapChannel(-1)
                             true
                         }
 
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             showControls(autoHide = true)
                             b.playerPlayPauseBtn.requestFocus()
                             true

@@ -53,6 +53,7 @@ class HomeFragment : Fragment() {
         val providerName: TextView = root.findViewById(R.id.live_provider_name)
         val groupsRecycler: RecyclerView = root.findViewById(R.id.live_groups_recycler)
         val listTitle: TextView = root.findViewById(R.id.live_list_title)
+        val channelCount: TextView = root.findViewById(R.id.live_channel_count)
         val searchInput: EditText = root.findViewById(R.id.live_search_input)
         val searchClear: ImageButton = root.findViewById(R.id.live_search_clear)
         val channelsRecycler: RecyclerView = root.findViewById(R.id.live_channels_recycler)
@@ -62,13 +63,15 @@ class HomeFragment : Fragment() {
         val emptyActionBtn: Button = root.findViewById(R.id.live_empty_action_btn)
 
         // Present only in fragment_home_tv.xml (Android TV & Tablets)
+        val settingsBtn: View? = root.findViewById(R.id.live_settings_btn)
         val panelContainer: View? = root.findViewById(R.id.live_panel_container)
+        val panelPreviewFrame: View? = root.findViewById(R.id.live_panel_preview_frame)
         val panelLogo: ImageView? = root.findViewById(R.id.live_panel_logo)
         val panelLogoFallback: ImageView? = root.findViewById(R.id.live_panel_logo_fallback)
+        val panelNum: TextView? = root.findViewById(R.id.live_panel_num)
         val panelTitle: TextView? = root.findViewById(R.id.live_panel_title)
         val panelSubtitle: TextView? = root.findViewById(R.id.live_panel_subtitle)
         val panelPlot: TextView? = root.findViewById(R.id.live_panel_plot)
-        val panelWatchBtn: View? = root.findViewById(R.id.live_panel_watch_btn)
         val panelFavBtn: View? = root.findViewById(R.id.live_panel_fav_btn)
         val panelFavIcon: ImageView? = root.findViewById(R.id.live_panel_fav_icon)
         val panelFavText: TextView? = root.findViewById(R.id.live_panel_fav_text)
@@ -187,7 +190,11 @@ class HomeFragment : Fragment() {
             if (wide) v.searchInput.requestFocus()
         }
 
-        v.panelWatchBtn?.setOnClickListener {
+        v.settingsBtn?.setOnClickListener {
+            findNavController().navigate(R.id.navigation_settings)
+        }
+
+        v.panelPreviewFrame?.setOnClickListener {
             val ch = (homeViewModel.homeState.value as? HomeViewModel.HomeState.Ready)
                 ?.guide?.selectedChannel ?: return@setOnClickListener
             launchChannel(ch)
@@ -305,11 +312,51 @@ class HomeFragment : Fragment() {
         if (focused === v.emptyActionBtn) {
             return when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    focusNavRailHome()
+                    val groupCount = groupAdapter?.itemCount ?: 0
+                    if (groupCount > 0) {
+                        focusGroupAt(guide?.selectedGroupIndex ?: 0)
+                    } else {
+                        v.settingsBtn?.requestFocus() ?: focusNavRailHome()
+                    }
                     true
                 }
 
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                else -> false
+            }
+        }
+
+        // 2b. Integrated Sidebar Footer: Settings Button
+        if (focused != null && focused === v.settingsBtn) {
+            val groupCount = groupAdapter?.itemCount ?: 0
+            return when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (groupCount > 0) {
+                        val last = groupCount - 1
+                        homeViewModel.selectGroup(last)
+                        focusRecyclerPosition(v.groupsRecycler, last)
+                    }
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val chCount = channelAdapter?.itemCount ?: 0
+                    if (chCount > 0) {
+                        focusChannelAt((guide?.selectedChannelIndex ?: 0).coerceIn(0, chCount - 1))
+                    } else if (v.emptyActionBtn.isVisible) {
+                        v.emptyActionBtn.requestFocus()
+                    }
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    v.settingsBtn.performClick()
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT -> true
                 else -> false
             }
         }
@@ -325,6 +372,8 @@ class HomeFragment : Fragment() {
                         val next = pos + 1
                         homeViewModel.selectGroup(next)
                         focusRecyclerPosition(v.groupsRecycler, next)
+                    } else if (v.settingsBtn != null) {
+                        v.settingsBtn.requestFocus()
                     }
                     true
                 }
@@ -339,7 +388,9 @@ class HomeFragment : Fragment() {
                 }
 
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    focusNavRailHome()
+                    if (navRail?.isVisible == true) {
+                        focusNavRailHome()
+                    }
                     true
                 }
 
@@ -354,8 +405,8 @@ class HomeFragment : Fragment() {
                     if (chCount > 0) {
                         val targetCh = (guide?.selectedChannelIndex ?: 0).coerceIn(0, chCount - 1)
                         focusChannelAt(targetCh)
-                    } else {
-                        v.searchInput.requestFocus()
+                    } else if (v.emptyActionBtn.isVisible) {
+                        v.emptyActionBtn.requestFocus()
                     }
                     true
                 }
@@ -396,8 +447,8 @@ class HomeFragment : Fragment() {
                 }
 
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (v.panelContainer?.isVisible == true && v.panelWatchBtn != null) {
-                        v.panelWatchBtn.requestFocus()
+                    if (v.panelContainer?.isVisible == true && v.panelFavBtn != null) {
+                        v.panelFavBtn.requestFocus()
                     }
                     true
                 }
@@ -450,8 +501,8 @@ class HomeFragment : Fragment() {
                         hideKeyboard()
                         if (v.searchClear.isVisible) {
                             v.searchClear.requestFocus()
-                        } else if (v.panelContainer?.isVisible == true && v.panelWatchBtn != null) {
-                            v.panelWatchBtn.requestFocus()
+                        } else if (v.panelContainer?.isVisible == true && v.panelFavBtn != null) {
+                            v.panelFavBtn.requestFocus()
                         }
                         true
                     } else {
@@ -472,7 +523,7 @@ class HomeFragment : Fragment() {
                 }
 
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    v.panelWatchBtn?.takeIf { v.panelContainer?.isVisible == true }?.requestFocus()
+                    v.panelFavBtn?.takeIf { v.panelContainer?.isVisible == true }?.requestFocus()
                     true
                 }
 
@@ -503,43 +554,59 @@ class HomeFragment : Fragment() {
                     true
                 }
 
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (v.panelContainer?.isVisible == true) {
+                        (v.panelPreviewFrame ?: v.panelFavBtn)?.requestFocus()
+                    }
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP -> true
                 else -> false
             }
         }
 
-        // 8. Column 3: ChannelPanel Watch & Favourite buttons
-        if (focused === v.panelWatchBtn) {
+        // 8. Column 3: Info & Preview Panel (Preview Frame -> Favorite)
+        if (focused != null && focused === v.panelPreviewFrame) {
             return when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     focusChannelAt(guide?.selectedChannelIndex ?: 0)
                     true
                 }
 
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
                     v.panelFavBtn?.requestFocus()
                     true
                 }
 
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    v.providerChip.requestFocus()
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    v.panelPreviewFrame.performClick()
                     true
                 }
 
-                KeyEvent.KEYCODE_DPAD_DOWN -> true
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT -> true
                 else -> false
             }
         }
 
-        if (focused === v.panelFavBtn) {
+        if (focused != null && focused === v.panelFavBtn) {
             return when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    v.panelWatchBtn?.requestFocus()
+                    focusChannelAt(guide?.selectedChannelIndex ?: 0)
                     true
                 }
 
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    v.providerChip.requestFocus()
+                    v.panelPreviewFrame?.requestFocus()
+                    true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    v.panelFavBtn.performClick()
                     true
                 }
 
@@ -694,11 +761,9 @@ class HomeFragment : Fragment() {
                 val activeGroupIdx = if (guide.searchQuery.isNotBlank()) -1 else guide.selectedGroupIndex
                 groupAdapter?.submit(guide.groups, activeGroupIdx)
 
-                v.listTitle.text = if (guide.listTitle.isNotBlank()) {
-                    "CHANNELS · ${guide.listTitle}"
-                } else {
-                    "CHANNELS"
-                }
+                v.listTitle.text = guide.listTitle.ifBlank { "CHANNELS" }
+                val totalCount = guide.visibleChannels.size
+                v.channelCount.text = "$totalCount channel${if (totalCount == 1) "" else "s"}"
 
                 if (guide.visibleChannels.isEmpty()) {
                     v.channelsRecycler.isVisible = false
@@ -744,21 +809,23 @@ class HomeFragment : Fragment() {
         }
         panel.isVisible = true
 
+        v.panelNum?.text = channel.number
         v.panelTitle?.text = channel.name
-        v.panelSubtitle?.text = "CH ${channel.number}  ·  ${channel.groupName}"
+        v.panelSubtitle?.text = channel.groupName
 
         val isFav = guide.favouriteUrls.contains(channel.url)
-        v.panelFavText?.text = if (isFav) "Favourite" else "Add to favourites"
+        v.panelFavBtn?.isSelected = isFav
+        v.panelFavText?.text = if (isFav) "Favorited" else "Favorite"
         v.panelFavIcon?.setImageResource(
             if (isFav) R.drawable.ic_baseline_star_24 else R.drawable.ic_baseline_star_border_24
         )
         context?.let { ctx ->
-            v.panelFavIcon?.setColorFilter(
-                ContextCompat.getColor(
-                    ctx,
-                    if (isFav) R.color.obsidian_warn else R.color.obsidian_accent_hi
-                )
+            val favColor = ContextCompat.getColor(
+                ctx,
+                if (isFav) R.color.obsidian_accent else R.color.obsidian_text_secondary
             )
+            v.panelFavIcon?.setColorFilter(favColor)
+            v.panelFavText?.setTextColor(favColor)
         }
 
         if (lastPanelChannelUrl != channel.url) {

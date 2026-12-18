@@ -5,19 +5,32 @@
     android:id="@+id/repository_item_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/bg_settings_card"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="66dp"
     android:nextFocusRight="@id/action_button"
     android:orientation="horizontal"
-    android:padding="12dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
-    <ImageView
-        android:id="@+id/entry_icon"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:layout_gravity="start|center_vertical"
-        android:layout_marginEnd="16dp"
-        android:scaleType="fitCenter"
-        app:srcCompat="@drawable/ic_github_logo" />
+    <FrameLayout
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginEnd="14dp"
+        android:background="@drawable/bg_logo_frame"
+        android:padding="7dp">
+
+        <ImageView
+            android:id="@+id/entry_icon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            app:srcCompat="@drawable/ic_github_logo" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
@@ -28,115 +41,133 @@
 
         <TextView
             android:id="@+id/main_text"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="?attr/textColor"
-            android:textSize="16sp"
-            tools:text="Test repository" />
+            android:ellipsize="end"
+            android:gravity="start"
+            android:maxLines="1"
+            android:textAlignment="viewStart"
+            android:textColor="@color/obsidian_text"
+            android:textDirection="ltr"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            tools:text="Arabic Live TV" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="center_vertical"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/lang_icon"
                 android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="5dp"
-                android:text="🇷🇼"
-
-                android:textColor="?attr/grayTextColor"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:textColor="@color/obsidian_text_secondary"
+                android:textSize="11.5sp"
                 android:visibility="gone"
+                tools:text="Arabic"
                 tools:visibility="visible" />
 
             <TextView
                 android:id="@+id/ext_version"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginEnd="5dp"
-                android:text="v1"
-                android:textColor="?attr/grayTextColor"
+                android:layout_marginEnd="8dp"
+                android:textColor="@color/obsidian_accent"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
                 android:visibility="gone"
+                tools:text="v1"
                 tools:visibility="visible" />
 
             <TextView
                 android:id="@+id/ext_filesize"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginEnd="5dp"
-                android:text="100MB"
-                android:textColor="?attr/grayTextColor"
+                android:layout_marginEnd="8dp"
+                android:textColor="@color/obsidian_muted"
+                android:textSize="11.5sp"
                 android:visibility="gone"
+                tools:text="42 KB"
                 tools:visibility="visible" />
 
             <TextView
                 android:id="@+id/ext_votes"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginEnd="5dp"
-                android:textColor="?attr/grayTextColor"
+                android:layout_marginEnd="8dp"
+                android:textColor="@color/obsidian_muted"
+                android:textSize="11.5sp"
                 android:visibility="gone"
-                tools:text="Votes: 10K"
-                tools:visibility="visible" />
+                tools:visibility="gone" />
 
             <TextView
                 android:id="@+id/nsfw_marker"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/is_adult"
-                android:textColor="@color/adultColor"
+                android:textColor="@color/obsidian_danger"
+                android:textSize="11.5sp"
                 android:visibility="gone"
-                tools:visibility="visible" />
-
+                tools:visibility="gone" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/sub_text"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:singleLine="true"
-            android:textColor="?attr/grayTextColor"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:gravity="start"
+            android:maxLines="1"
+            android:textAlignment="viewStart"
+            android:textColor="@color/obsidian_text_secondary"
+            android:textDirection="ltr"
             android:textSize="12sp"
-            tools:text="https://github.com/..." />
+            tools:text="https://raw.githubusercontent.com/..." />
 
         <com.google.android.material.button.MaterialButton
-            android:layout_marginTop="5dp"
-            tools:visibility="visible"
-            android:visibility="gone"
             android:id="@+id/repository_name_text"
             style="@style/SmallBlackButton"
-            tools:text="Repository name" />
+            android:layout_marginTop="5dp"
+            android:visibility="gone"
+            tools:text="Repository name"
+            tools:visibility="gone" />
     </LinearLayout>
 
     <ImageView
         android:id="@+id/action_settings"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
         android:layout_gravity="center_vertical"
-        android:layout_marginStart="10dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_btn_tonal_obsidian"
         android:contentDescription="@string/title_settings"
+        android:focusable="true"
+        android:nextFocusLeft="@id/repository_item_root"
+        android:nextFocusRight="@id/action_button"
+        android:padding="9dp"
         android:visibility="gone"
         app:srcCompat="@drawable/ic_baseline_tune_24"
-        tools:visibility="visible" />
+        app:tint="@color/obsidian_text_secondary"
+        tools:visibility="gone" />
 
     <ImageView
         android:id="@+id/action_button"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
         android:layout_gravity="center_vertical|end"
-        android:layout_marginStart="10dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_btn_tonal_obsidian"
         android:clickable="true"
         android:contentDescription="@string/download"
         android:focusable="true"
         android:nextFocusLeft="@id/repository_item_root"
-        android:padding="12dp"
-        tools:src="@drawable/ic_baseline_add_24" />
+        android:padding="9dp"
+        app:tint="@color/obsidian_accent"
+        tools:src="@drawable/netflix_download" />
 
 </LinearLayout>

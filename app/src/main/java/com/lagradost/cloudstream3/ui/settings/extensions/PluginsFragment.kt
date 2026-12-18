@@ -2,13 +2,10 @@ package com.lagradost.cloudstream3.ui.settings.extensions
 
 import android.os.Bundle
 import android.view.View
-import androidx.appcompat.widget.SearchView
 import androidx.core.view.isVisible
 import androidx.lifecycle.ViewModelProvider
 import com.lagradost.cloudstream3.AllLanguagesName
-import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.R
-import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.databinding.FragmentPluginsBinding
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.ui.BaseFragment
@@ -19,13 +16,9 @@ import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setSystemBarsPadding
-import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setToolBarScrollFlags
-import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setUpToolbar
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiProviderLangSettings
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
-import com.lagradost.cloudstream3.utils.SingleSelectionHelper.showMultiDialog
-import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.toPx
 
 const val PLUGINS_BUNDLE_DATA = "data"
@@ -35,9 +28,14 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
     BaseFragment.BindingCreator.Inflate(FragmentPluginsBinding::inflate)
 ) {
     private lateinit var pluginViewModel: PluginsViewModel
+    private var hasAppliedInitialFocus = false
+
+    private fun isWideScreen(): Boolean {
+        return isLayout(TV or EMULATOR) || resources.configuration.smallestScreenWidthDp >= 600
+    }
 
     override fun onDestroyView() {
-        pluginViewModel.clear() // clear for the next observe
+        pluginViewModel.clear()
         super.onDestroyView()
     }
 
@@ -47,13 +45,12 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
 
     override fun onBindingCreated(binding: FragmentPluginsBinding) {
         pluginViewModel = ViewModelProvider(this)[PluginsViewModel::class.java]
+        hasAppliedInitialFocus = false
 
-        // Since the ViewModel is getting reused the tvTypes must be cleared between uses
         pluginViewModel.tvTypes.clear()
         pluginViewModel.selectedLanguages = listOf()
         pluginViewModel.clear()
 
-        // Filter by language set on preferred media
         activity?.let {
             val providerLangs = it.getApiProviderLangSettings().toList()
             if (!providerLangs.contains(AllLanguagesName)) {
@@ -65,108 +62,46 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
             tryParseJson<RepositoryData>(data)
         }
         val isLocal = arguments?.getBoolean(PLUGINS_BUNDLE_LOCAL) == true
-        // download all extensions button
-        val downloadAllButton = binding.settingsToolbar.menu?.findItem(R.id.download_all)
 
         if (repositoryData == null) {
             dispatchBackPressed()
             return
         }
 
-        setToolBarScrollFlags()
-        setUpToolbar(repositoryData.name)
-        binding.settingsToolbar.apply {
-            setOnMenuItemClickListener { menuItem ->
-                when (menuItem?.itemId) {
-                    R.id.download_all -> {
-                        PluginsViewModel.downloadAll(activity, repositoryData, pluginViewModel)
-                    }
-
-                    R.id.lang_filter -> {
-                        val languagesTagName = pluginViewModel.pluginLanguages
-                            .map { langTag ->
-                                Pair(
-                                    langTag,
-                                    getNameNextToFlagEmoji(langTag) ?: langTag
-                                )
-                            }
-                            .sortedBy {
-                                it.second.substringAfter("\u00a0").lowercase()
-                            } // name ignoring flag emoji
-                            .toMutableList()
-
-                        // Move "none" to 1st position as it's special code to indicate unknown/missing language
-                        if (languagesTagName.remove(Pair("none", "none"))) {
-                            languagesTagName.add(0, Pair("none", getString(R.string.no_data)))
-                        }
-
-                        val currentIndexList = pluginViewModel.selectedLanguages.map { langTag ->
-                            languagesTagName.indexOfFirst { lang -> lang.first == langTag }
-                        }
-
-                        activity?.showMultiDialog(
-                            languagesTagName.map { it.second },
-                            currentIndexList,
-                            getString(R.string.provider_lang_settings),
-                            {}
-                        ) { selectedList ->
-                            pluginViewModel.selectedLanguages =
-                                selectedList.map { languagesTagName[it].first }
-                            pluginViewModel.updateFilteredPlugins()
-                        }
-                    }
-
-                    else -> {}
-                }
-                return@setOnMenuItemClickListener true
-            }
-
-            val searchView =
-                menu?.findItem(R.id.search_button)?.actionView as? SearchView
-
-            // Don't go back if active query
-            setNavigationOnClickListener {
-                if (searchView?.isIconified == false) {
-                    searchView.isIconified = true
-                } else {
-                    dispatchBackPressed()
-                }
-            }
-
-            searchView?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-                override fun onQueryTextSubmit(query: String?): Boolean {
-                    pluginViewModel.search(query)
-                    return true
-                }
-
-                override fun onQueryTextChange(newText: String?): Boolean {
-                    pluginViewModel.search(newText)
-                    return true
-                }
-            })
+        val wide = isWideScreen()
+        binding.pluginsTitle.text = repositoryData.name
+        binding.pluginsSubtitle.text = if (isLocal) {
+            "Installed extensions · Select an extension to remove"
+        } else {
+            "Select an extension to install or remove"
         }
-//        searchView?.onActionViewCollapsed = {
-//            pluginViewModel.search(null)
-//        }
 
-        // Because onActionViewCollapsed doesn't wanna work we need this workaround :(
+        binding.pluginsBackBtn.setOnClickListener {
+            dispatchBackPressed()
+        }
+
+        binding.pluginsDownloadAllBtn.isVisible = !isLocal
+        binding.pluginsDownloadAllBtn.setOnClickListener {
+            PluginsViewModel.downloadAll(activity, repositoryData, pluginViewModel)
+        }
 
         binding.pluginRecyclerView.apply {
+            itemAnimator = null
+            if (wide) {
+                val sidePad = 88.toPx
+                setPadding(sidePad, 20.toPx, sidePad, 48.toPx)
+            }
             setLinearListLayout(
                 isHorizontal = false,
+                nextUp = R.id.plugins_back_btn,
                 nextDown = FOCUS_SELF,
                 nextRight = FOCUS_SELF,
+                nextLeft = FOCUS_SELF,
             )
             setRecycledViewPool(PluginAdapter.sharedPool)
-            adapter =
-                PluginAdapter {
-                    pluginViewModel.handlePluginAction(activity, listOf(repositoryData), it, isLocal)
-                }
-        }
-
-        if (isLayout(TV or EMULATOR)) {
-            // Scrolling down does not reveal the whole RecyclerView on TV, add to bypass that.
-            binding.pluginRecyclerView.setPadding(0, 0, 0, 200.toPx)
+            adapter = PluginAdapter {
+                pluginViewModel.handlePluginAction(activity, listOf(repositoryData), it, isLocal)
+            }
         }
 
         observe(pluginViewModel.filteredPlugins) { (scrollToTop, list) ->
@@ -174,19 +109,22 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
             if (scrollToTop) {
                 binding.pluginRecyclerView.scrollToPosition(0)
             }
+            if (wide && !hasAppliedInitialFocus && list.isNotEmpty()) {
+                hasAppliedInitialFocus = true
+                binding.pluginRecyclerView.post {
+                    binding.pluginRecyclerView
+                        .findViewHolderForAdapterPosition(0)
+                        ?.itemView
+                        ?.requestFocus()
+                        ?: binding.pluginsBackBtn.requestFocus()
+                }
+            }
         }
 
         if (isLocal) {
-            // No download button and no categories on local
-            downloadAllButton?.isVisible = false
-            binding.settingsToolbar.menu?.findItem(R.id.lang_filter)?.isVisible = false
             pluginViewModel.updatePluginListLocal()
-
-            binding.tvtypesChipsScroll.root.isVisible = false
         } else {
             pluginViewModel.updatePluginList(context, listOf(repositoryData))
-            binding.tvtypesChipsScroll.root.isVisible = false
-            downloadAllButton?.isVisible = true
         }
     }
 
@@ -197,7 +135,8 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
                 putBoolean(PLUGINS_BUNDLE_LOCAL, false)
             }
         }
-         fun newLocalInstance(name: String): Bundle {
+
+        fun newLocalInstance(name: String): Bundle {
             return Bundle().apply {
                 putString(PLUGINS_BUNDLE_DATA, RepositoryData("", name, "").toJson())
                 putBoolean(PLUGINS_BUNDLE_LOCAL, true)

@@ -5,37 +5,28 @@
     android:id="@+id/live_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_obsidian_ambient">
+    android:background="@color/obsidian_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Phone Header: Brand + Active Provider Glass Chip (tap to refresh) -->
+        <!-- Matte Dark-Room Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@color/obsidian_panel"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="8dp">
+            android:paddingTop="14dp"
+            android:paddingBottom="12dp">
 
-            <FrameLayout
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:background="@drawable/bg_brand_orb">
-
-                <ImageView
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:layout_gravity="center"
-                    android:layout_marginStart="1dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_baseline_play_arrow_24"
-                    app:tint="@android:color/white" />
-            </FrameLayout>
+            <View
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:background="@drawable/bg_brand_orb" />
 
             <TextView
                 android:layout_width="0dp"
@@ -43,43 +34,44 @@
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:letterSpacing="0.14"
                 android:maxLines="1"
-                android:text="@string/app_name"
+                android:text="CLOUDSTREAMLIT"
                 android:textColor="@color/obsidian_text"
-                android:textSize="17sp"
+                android:textSize="13.5sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:id="@+id/live_provider_chip"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="30dp"
                 android:background="@drawable/bg_glass_chip"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="11dp">
+                android:paddingHorizontal="10dp">
 
                 <View
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
                     android:background="@drawable/bg_status_dot_ok" />
 
                 <TextView
                     android:id="@+id/live_provider_name"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
+                    android:layout_marginStart="6dp"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Arabic Live TV"
-                    android:textColor="@color/obsidian_text"
-                    android:textSize="12.5sp"
+                    android:textColor="@color/obsidian_text_secondary"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <ImageView
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
+                    android:layout_width="13dp"
+                    android:layout_height="13dp"
                     android:layout_marginStart="6dp"
                     android:contentDescription="@string/reload_error"
                     android:src="@drawable/ic_refresh"
@@ -87,35 +79,46 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Horizontal Group Chips (★ Favourites + Categories) -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/obsidian_divider" />
+
+        <!-- Horizontal Matte Category Chips -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/live_groups_recycler"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
+            android:background="@color/obsidian_panel"
             android:clipToPadding="false"
             android:orientation="horizontal"
             android:overScrollMode="never"
             android:paddingHorizontal="16dp"
-            android:paddingVertical="4dp"
+            android:paddingVertical="7dp"
             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
             tools:listitem="@layout/item_live_group_chip" />
 
-        <!-- Recessed Obsidian Search Input -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/obsidian_divider" />
+
+        <!-- Matte Search Bar -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="42dp"
             android:layout_marginHorizontal="16dp"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="12dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_obsidian_input"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="13dp"
+            android:paddingStart="12dp"
             android:paddingEnd="8dp">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
                 android:contentDescription="@null"
                 android:src="@drawable/search_icon"
                 app:tint="@color/obsidian_muted" />
@@ -139,8 +142,8 @@
 
             <ImageButton
                 android:id="@+id/live_search_clear"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Clear"
                 android:padding="6dp"
@@ -149,21 +152,40 @@
                 app:tint="@color/obsidian_muted" />
         </LinearLayout>
 
-        <!-- Section Header -->
-        <TextView
-            android:id="@+id/live_list_title"
+        <!-- Section Header + Channel Count -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:letterSpacing="0.08"
-            android:maxLines="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingHorizontal="18dp"
-            android:paddingBottom="6dp"
-            android:text="CHANNELS"
-            android:textAllCaps="true"
-            android:textColor="@color/obsidian_muted"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/live_list_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="start|center_vertical"
+                android:letterSpacing="0.12"
+                android:maxLines="1"
+                android:text="CHANNELS"
+                android:textAlignment="viewStart"
+                android:textAllCaps="true"
+                android:textColor="@color/obsidian_muted"
+                android:textDirection="ltr"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/live_channel_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/obsidian_muted"
+                android:textSize="11.5sp"
+                tools:text="84 channels" />
+        </LinearLayout>
 
         <!-- Channel List -->
         <FrameLayout
@@ -183,8 +205,8 @@
 
             <ProgressBar
                 android:id="@+id/live_loading"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_gravity="center"
                 android:indeterminateTint="@color/obsidian_accent"
                 android:visibility="gone" />
@@ -204,7 +226,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:textColor="@color/obsidian_muted"
+                    android:textColor="@color/obsidian_text_secondary"
                     android:textSize="14sp" />
 
                 <Button

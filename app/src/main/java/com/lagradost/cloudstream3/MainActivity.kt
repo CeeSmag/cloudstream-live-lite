@@ -216,8 +216,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateNavVisibility(destination: NavDestination, orientation: Int = resources.configuration.orientation) {
         val isPlayer = destination.id == R.id.navigation_player
         val isLand = orientation == Configuration.ORIENTATION_LANDSCAPE
-        val showRail = !isPlayer && (isLayout(TV or EMULATOR) || isLand)
-        val showBottom = !isPlayer && isLayout(PHONE) && !isLand
+        val isTvMode = isLayout(TV or EMULATOR) || resources.configuration.smallestScreenWidthDp >= 600
+        val showRail = !isPlayer && !isTvMode && isLand
+        val showBottom = !isPlayer && !isTvMode && isLayout(PHONE) && !isLand
 
         navRailView?.isVisible = showRail
         navView?.isVisible = showBottom

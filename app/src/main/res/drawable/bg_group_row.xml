@@ -1,35 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_focused="true" android:state_selected="true">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/obsidian_accent_soft" />
-            <corners android:radius="8dp" />
-            <stroke android:width="2dp" android:color="@color/obsidian_focus_ring" />
-        </shape>
-    </item>
+    <!-- Focused: matte #252930 with 2dp warm sand left accent bar -->
     <item android:state_focused="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#12FFFFFF" />
-            <corners android:radius="8dp" />
-            <stroke android:width="2dp" android:color="@color/obsidian_focus_ring" />
-        </shape>
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/obsidian_focus_fill" />
+                    <corners android:radius="6dp" />
+                </shape>
+            </item>
+            <item android:width="3dp" android:gravity="start|fill_vertical" android:top="4dp" android:bottom="4dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/obsidian_accent" />
+                    <corners android:radius="2dp" />
+                </shape>
+            </item>
+        </layer-list>
     </item>
+    <!-- Active/selected category: subtle elevated matte #1C1F23 -->
     <item android:state_selected="true">
         <shape android:shape="rectangle">
-            <solid android:color="@color/obsidian_accent_soft" />
-            <corners android:radius="8dp" />
+            <solid android:color="@color/obsidian_panel_hi" />
+            <corners android:radius="6dp" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <solid android:color="#12FFFFFF" />
-            <corners android:radius="8dp" />
+            <solid android:color="@color/obsidian_focus_fill" />
+            <corners android:radius="6dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <solid android:color="@android:color/transparent" />
-            <corners android:radius="8dp" />
+            <corners android:radius="6dp" />
         </shape>
     </item>
 </selector>

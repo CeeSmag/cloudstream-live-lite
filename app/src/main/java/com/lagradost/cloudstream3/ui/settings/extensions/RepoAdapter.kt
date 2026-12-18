@@ -2,6 +2,7 @@ package com.lagradost.cloudstream3.ui.settings.extensions
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.databinding.RepositoryItemBinding
 import com.lagradost.cloudstream3.databinding.RepositoryItemTvBinding
@@ -53,10 +54,17 @@ class RepoAdapter(
         when (val binding = holder.view) {
             is RepositoryItemTvBinding -> {
                 binding.apply {
-                    // Only shows icon if on setup or if it isn't a prebuilt repo.
-                    // No delete buttons on prebuilt repos.
-                    if (!isPrebuilt || isSetup) {
+                    val showAction = !isPrebuilt || isSetup
+                    actionButton.isVisible = showAction
+                    repositoryItemRoot.nextFocusRightId = if (showAction) R.id.action_button else android.view.View.NO_ID
+                    if (showAction) {
                         actionButton.setImageResource(drawable)
+                        actionButton.setColorFilter(
+                            androidx.core.content.ContextCompat.getColor(
+                                binding.root.context,
+                                if (isSetup) R.color.obsidian_accent else R.color.obsidian_text_secondary
+                            )
+                        )
                     }
 
                     actionButton.setOnClickListener {
@@ -85,10 +93,17 @@ class RepoAdapter(
 
             is RepositoryItemBinding -> {
                 binding.apply {
-                    // Only shows icon if on setup or if it isn't a prebuilt repo.
-                    // No delete buttons on prebuilt repos.
-                    if (!isPrebuilt || isSetup) {
+                    val showAction = !isPrebuilt || isSetup
+                    actionButton.isVisible = showAction
+                    repositoryItemRoot.nextFocusRightId = if (showAction) R.id.action_button else android.view.View.NO_ID
+                    if (showAction) {
                         actionButton.setImageResource(drawable)
+                        actionButton.setColorFilter(
+                            androidx.core.content.ContextCompat.getColor(
+                                binding.root.context,
+                                if (isSetup) R.color.obsidian_accent else R.color.obsidian_text_secondary
+                            )
+                        )
                     }
 
                     actionButton.setOnClickListener {

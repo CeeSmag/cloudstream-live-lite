@@ -1,306 +1,357 @@
 <?xml version="1.0" encoding="utf-8"?>
-
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/extensions_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/primaryGrayBackground"
+    android:background="@color/obsidian_bg"
+    android:layoutDirection="ltr"
     android:orientation="vertical">
 
-    <com.google.android.material.appbar.AppBarLayout
+    <!-- Matte Dark-Room Header Bar -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@android:color/transparent">
+        android:background="@color/obsidian_panel"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="14dp">
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/settings_toolbar"
+        <LinearLayout
+            android:id="@+id/settings_back_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="16dp"
+            android:background="@drawable/bg_btn_tonal_obsidian"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@+id/check_update_button"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:contentDescription="@string/go_back"
+                android:src="@drawable/ic_baseline_arrow_back_24"
+                app:tint="@color/obsidian_text" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="Live TV"
+                android:textColor="@color/obsidian_text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:background="@drawable/bg_brand_orb" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:letterSpacing="0.14"
+            android:text="SETTINGS"
+            android:textColor="@color/obsidian_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/header_version_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_glass_chip"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:textColor="@color/obsidian_accent"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            tools:text="v4.9.7-lite" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/obsidian_divider" />
+
+    <!-- Main TV-Remote-Friendly Vertical Settings Column -->
+    <LinearLayout
+        android:id="@+id/settings_content_column"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="14dp">
+
+        <!-- SECTION 1: APP & UPDATES -->
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="?attr/primaryGrayBackground"
-            android:paddingTop="@dimen/navbar_height"
-            app:layout_scrollFlags="scroll|enterAlways"
-            app:menu="@menu/repository_search"
-            app:navigationIconTint="?attr/iconColor"
-            app:titleTextColor="?attr/textColor"
-            tools:title="Overlord" />
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.12"
+            android:paddingHorizontal="4dp"
+            android:text="APP &amp; UPDATES"
+            android:textAllCaps="true"
+            android:textColor="@color/obsidian_muted"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:id="@+id/check_update_button"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="14dp"
-            android:layout_marginBottom="10dp"
-            android:background="@drawable/bg_group_row"
+            android:layout_height="62dp"
+            android:layout_marginBottom="20dp"
+            android:background="@drawable/bg_settings_card"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
-            android:nextFocusDown="@id/repo_recycler_view"
-            android:nextFocusLeft="@id/nav_rail_view"
+            android:nextFocusDown="@+id/add_repo_card"
+            android:nextFocusUp="@+id/settings_back_btn"
             android:orientation="horizontal"
             android:paddingHorizontal="14dp">
 
-            <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_baseline_system_update_24"
-                app:tint="@color/obsidian_accent_hi" />
+            <FrameLayout
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_logo_frame"
+                android:padding="8dp">
 
-            <TextView
+                <ImageView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_baseline_system_update_24"
+                    app:tint="@color/obsidian_accent" />
+            </FrameLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="14dp"
                 android:layout_weight="1"
-                android:text="@string/check_for_update"
-                android:textColor="@color/obsidian_text"
-                android:textSize="14.5sp"
-                android:textStyle="bold" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/check_for_update"
+                    android:textColor="@color/obsidian_text"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Check GitHub for newer cloudstreamlit releases"
+                    android:textColor="@color/obsidian_text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/current_version_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="@color/obsidian_muted"
+                android:layout_marginStart="10dp"
+                android:textColor="@color/obsidian_accent"
                 android:textSize="12.5sp"
-                tools:text="v4.9.5-lite" />
+                android:textStyle="bold"
+                tools:text="v4.9.7-lite" />
         </LinearLayout>
 
-    </com.google.android.material.appbar.AppBarLayout>
-
-    <!--    <include layout="@layout/standard_toolbar" />-->
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/repo_recycler_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginBottom="80dp"
-        android:background="?attr/primaryBlackBackground"
-        android:clipToPadding="false"
-        android:nextFocusUp="@id/check_update_button"
-        android:nextFocusDown="@id/plugin_storage_appbar"
-        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-        app:layout_behavior="@string/appbar_scrolling_view_behavior"
-        app:layout_constraintBottom_toTopOf="@id/plugin_storage_appbar"
-        app:layout_constraintTop_toTopOf="parent"
-        tools:listitem="@layout/repository_item"
-        tools:visibility="visible" />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:visibility="gone"
-        android:id="@+id/plugin_recycler_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="?attr/primaryBlackBackground"
-        android:clipToPadding="false"
-        android:layout_marginBottom="80dp"
-        android:nextFocusLeft="@id/nav_rail_view"
-        android:nextFocusUp="@id/tvtypes_chips"
-        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-        app:layout_behavior="@string/appbar_scrolling_view_behavior"
-        tools:listitem="@layout/repository_item" />
-
-    <LinearLayout
-        android:id="@+id/blank_repo_screen"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="?attr/primaryBlackBackground"
-        android:gravity="center"
-        android:orientation="vertical"
-        tools:visibility="gone">
-
-        <ImageView
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:layout_margin="10dp"
-            android:src="@drawable/ic_baseline_extension_24" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_margin="20dp"
-            android:gravity="center"
-            android:text="@string/blank_repo_message"
-            android:textSize="16sp" />
-
-        <!--        <com.google.android.material.button.MaterialButton-->
-        <!--            android:id="@+id/list_repositories"-->
-        <!--            style="@style/WhiteButton"-->
-        <!--            android:layout_width="wrap_content"-->
-        <!--            android:nextFocusDown="@id/add_repo_button"-->
-        <!--            android:text="@string/view_public_repositories_button" />-->
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/plugin_storage_appbar"
-        android:layout_width="match_parent"
-        android:layout_height="80dp"
-        android:layout_gravity="bottom"
-        android:background="?attr/primaryGrayBackground"
-        android:baselineAligned="false"
-        android:focusable="true"
-        android:foreground="@drawable/outline_drawable"
-        android:nextFocusRight="@id/add_repo_button_imageview"
-        android:nextFocusUp="@id/repo_recycler_view"
-        android:orientation="horizontal"
-        android:padding="10dp"
-        android:visibility="visible">
-
+        <!-- SECTION 2: EXTENSIONS & REPOSITORIES -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-
-            android:orientation="vertical">
+            android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp">
 
             <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:letterSpacing="0.12"
+                android:text="EXTENSIONS &amp; REPOSITORIES"
+                android:textAllCaps="true"
+                android:textColor="@color/obsidian_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/settings_stats_summary"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="5dp"
-                android:text="@string/extensions"
-                android:textColor="?attr/textColor" />
+                android:textColor="@color/obsidian_text_secondary"
+                android:textSize="11.5sp"
+                tools:text="Downloaded: 1" />
+        </LinearLayout>
 
-            <androidx.cardview.widget.CardView
-                android:layout_width="fill_parent"
-                android:layout_height="12dp"
-                android:layout_marginBottom="5dp"
-                android:elevation="0dp"
-                app:cardCornerRadius="@dimen/storage_radius"
-                app:cardElevation="0dp"
-                app:cardMaxElevation="0dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:orientation="horizontal">
-
-                    <View
-                        android:id="@+id/plugin_download"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/storage_bar_left"
-                        tools:layout_weight="0.5" />
-
-                    <View
-                        android:id="@+id/plugin_disabled"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/storage_bar_mid"
-                        tools:layout_weight="0.10" />
-
-                    <View
-                        android:id="@+id/plugin_not_downloaded"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/storage_bar_right"
-                        tools:layout_weight="0.10" />
-                </LinearLayout>
-            </androidx.cardview.widget.CardView>
+        <!-- Quick Action Row: Add Repository | Installed Extensions -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
             <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:id="@+id/add_repo_card"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_settings_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@+id/repo_recycler_view"
+                android:nextFocusLeft="@+id/add_repo_card"
+                android:nextFocusRight="@+id/installed_plugins_card"
+                android:nextFocusUp="@+id/check_update_button"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
 
-                <View
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
-                    android:layout_gravity="center_vertical"
-                    android:layout_marginTop="5dp"
-                    android:layout_marginEnd="5dp"
-                    android:layout_marginBottom="5dp"
-                    android:background="@drawable/storage_bar_left_box" />
-
-                <TextView
-                    android:id="@+id/plugin_download_txt"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical"
-                    android:textColor="?attr/textColor"
-                    android:textSize="12sp"
-                    tools:text="Downloaded: 7" />
-
-                <View
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
-                    android:layout_gravity="center_vertical"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/storage_bar_mid_box" />
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_baseline_add_24"
+                    app:tint="@color/obsidian_accent" />
 
                 <TextView
-                    android:id="@+id/plugin_disabled_txt"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical"
-                    android:textColor="?attr/textColor"
-                    android:textSize="12sp"
-                    tools:text="Disabled: 3" />
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/add_repository"
+                    android:textColor="@color/obsidian_text"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
-                <View
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
-                    android:layout_gravity="center_vertical"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/storage_bar_right_box" />
+            <LinearLayout
+                android:id="@+id/installed_plugins_card"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_settings_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@+id/repo_recycler_view"
+                android:nextFocusLeft="@+id/add_repo_card"
+                android:nextFocusRight="@+id/installed_plugins_card"
+                android:nextFocusUp="@+id/check_update_button"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <ImageView
+                    android:layout_width="19dp"
+                    android:layout_height="19dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_baseline_extension_24"
+                    app:tint="@color/obsidian_accent" />
 
                 <TextView
-                    android:id="@+id/plugin_not_downloaded_txt"
-                    android:layout_width="wrap_content"
+                    android:id="@+id/installed_plugins_label"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical"
-                    android:textColor="?attr/textColor"
-                    android:textSize="12sp"
-                    tools:text="Not downloaded 3" />
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Installed Extensions"
+                    android:textColor="@color/obsidian_text"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Repositories List -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/repo_recycler_view"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:descendantFocusability="afterDescendants"
+                android:nextFocusUp="@+id/add_repo_card"
+                android:paddingBottom="12dp"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                tools:listitem="@layout/repository_item" />
+
+            <LinearLayout
+                android:id="@+id/blank_repo_screen"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone"
+                tools:visibility="gone">
+
+                <ImageView
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginBottom="10dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_baseline_extension_24"
+                    app:tint="@color/obsidian_muted" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/blank_repo_message"
+                    android:textColor="@color/obsidian_text_secondary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Quiet TV Remote Control Hint Footer -->
         <LinearLayout
-            android:id="@+id/add_repo_button_imageview_holder"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
+            android:id="@+id/settings_tv_hints"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp">
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:background="@color/obsidian_divider" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-
-                android:layout_gravity="center"
-                android:text="@string/add_repository"
-                android:textColor="?attr/textColor" />
-
-            <ImageView
-                android:id="@+id/add_repo_button_imageview"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_gravity="center"
-
-                android:background="@drawable/outline_drawable"
-                android:contentDescription="@string/add_repository"
-                android:focusable="true"
-                android:nextFocusLeft="@id/plugin_storage_appbar"
-                android:nextFocusUp="@id/repo_recycler_view"
-                android:nextFocusRight="@id/add_repo_button_imageview"
-                android:nextFocusDown="@id/add_repo_button_imageview"
-
-                android:src="@drawable/ic_baseline_add_24"
-                app:tint="?attr/textColor" />
+                android:layout_marginTop="10dp"
+                android:text="OK · Open / Select   ·   Arrows · Navigate   ·   Back · Return to Live TV"
+                android:textColor="@color/obsidian_muted"
+                android:textSize="11.5sp" />
         </LinearLayout>
-
     </LinearLayout>
-
-    <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
-        android:id="@+id/add_repo_button"
-        style="@style/ExtendedFloatingActionButton"
-        android:foreground="@drawable/outline_drawable"
-        android:nextFocusDown="@id/plugin_storage_appbar"
-        android:text="@string/add_repository"
-        android:textColor="?attr/textColor"
-        android:translationY="-80dp"
-        app:icon="@drawable/ic_baseline_add_24"
-        tools:ignore="ContentDescription" />
-
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
-
+</LinearLayout>

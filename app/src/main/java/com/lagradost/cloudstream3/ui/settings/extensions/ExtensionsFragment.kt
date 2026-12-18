@@ -3,25 +3,17 @@ package com.lagradost.cloudstream3.ui.settings.extensions
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
-import android.os.Build
 import android.view.LayoutInflater
-import android.view.MenuItem
 import android.view.View
-import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.SearchView
-import androidx.core.view.isGone
 import androidx.core.view.isVisible
-import androidx.core.view.marginBottom
-import androidx.core.view.marginTop
 import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.MainActivity.Companion.afterRepositoryLoadedEvent
 import com.lagradost.cloudstream3.R
-import com.lagradost.cloudstream3.utils.InAppUpdater.runAutoUpdate
 import com.lagradost.cloudstream3.databinding.AddRepoInputBinding
 import com.lagradost.cloudstream3.databinding.FragmentExtensionsBinding
 import com.lagradost.cloudstream3.mvvm.observe
@@ -30,35 +22,29 @@ import com.lagradost.cloudstream3.plugins.RepositoryManager
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
 import com.lagradost.cloudstream3.ui.result.setLinearListLayout
-import com.lagradost.cloudstream3.ui.setRecycledViewPool
+import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setSystemBarsPadding
-import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setToolBarScrollFlags
-import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setUpToolbar
 import com.lagradost.cloudstream3.utils.AppContextUtils.addRepositoryDialog
 import com.lagradost.cloudstream3.utils.AppContextUtils.setDefaultFocus
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.Coroutines.main
+import com.lagradost.cloudstream3.utils.InAppUpdater.runAutoUpdate
 import com.lagradost.cloudstream3.utils.UIHelper.dismissSafe
 import com.lagradost.cloudstream3.utils.UIHelper.hideProgress
 import com.lagradost.cloudstream3.utils.UIHelper.showProgress
-import com.lagradost.cloudstream3.utils.setText
+import com.lagradost.cloudstream3.utils.UIHelper.toPx
 
 class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
     BaseFragment.BindingCreator.Inflate(FragmentExtensionsBinding::inflate)
 ) {
-
     private val extensionViewModel: ExtensionsViewModel by activityViewModels()
     private val pluginViewModel: PluginsViewModel by activityViewModels()
+    private var hasAppliedInitialFocus = false
 
-    private fun View.setLayoutWidth(weight: Int) {
-        val param = LinearLayout.LayoutParams(
-            0,
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            weight.toFloat()
-        )
-        this.layoutParams = param
+    private fun isWideScreen(): Boolean {
+        return isLayout(TV or EMULATOR) || resources.configuration.smallestScreenWidthDp >= 600
     }
 
     override fun onResume() {
@@ -81,10 +67,29 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
     }
 
     override fun onBindingCreated(binding: FragmentExtensionsBinding) {
-        setUpToolbar(R.string.extensions, showBack = false)
-        setToolBarScrollFlags()
+        val wide = isWideScreen()
+        hasAppliedInitialFocus = false
 
-        binding.currentVersionText.text = "v${BuildConfig.VERSION_NAME}"
+        binding.settingsBackBtn.isVisible = wide
+        binding.settingsTvHints.isVisible = wide
+        if (wide) {
+            val sidePad = 88.toPx
+            binding.settingsContentColumn.setPadding(
+                sidePad,
+                24.toPx,
+                sidePad,
+                18.toPx
+            )
+        }
+
+        binding.settingsBackBtn.setOnClickListener {
+            dispatchBackPressed()
+        }
+
+        val versionLabel = "v${BuildConfig.VERSION_NAME}"
+        binding.headerVersionBadge.text = versionLabel
+        binding.currentVersionText.text = versionLabel
+
         binding.checkUpdateButton.setOnClickListener {
             showToast(R.string.check_for_update, Toast.LENGTH_SHORT)
             ioSafe {
@@ -95,62 +100,48 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
             }
         }
 
+        binding.installedPluginsCard.setOnClickListener {
+            findNavController().navigate(
+                R.id.navigation_settings_extensions_to_navigation_settings_plugins,
+                PluginsFragment.newLocalInstance(
+                    getString(R.string.extensions),
+                )
+            )
+        }
+
+        binding.addRepoCard.setOnClickListener {
+            openAddRepositoryDialog()
+        }
+
         binding.repoRecyclerView.apply {
+            itemAnimator = null
             setLinearListLayout(
                 isHorizontal = false,
-                nextUp = R.id.check_update_button,
-                nextDown = R.id.plugin_storage_appbar,
+                nextUp = R.id.add_repo_card,
+                nextDown = FOCUS_SELF,
                 nextRight = FOCUS_SELF,
-                nextLeft = R.id.nav_rail_view
+                nextLeft = FOCUS_SELF
             )
-
-            if (!isLayout(TV))
-                binding.addRepoButton.let { button ->
-                    button.post {
-                        setPadding(
-                            paddingLeft,
-                            paddingTop,
-                            paddingRight,
-                            button.measuredHeight + button.marginTop + button.marginBottom
-                        )
-                    }
-                }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-                    val dy = scrollY - oldScrollY
-                    if (dy > 0) { // check for scroll down
-                        binding.addRepoButton.shrink() // hide
-                    } else if (dy < -5) {
-                        binding.addRepoButton.extend() // show
-                    }
-                }
-            }
             adapter = RepoAdapter(false, {
                 findNavController().navigate(
                     R.id.navigation_settings_extensions_to_navigation_settings_plugins,
                     PluginsFragment.newInstance(it)
                 )
             }, { repo ->
-                // Prompt user before deleting repo
                 main {
                     val uiContext = context ?: binding.root.context
                     val builder = AlertDialog.Builder(uiContext)
                     val dialogClickListener =
                         DialogInterface.OnClickListener { _, which ->
-                            when (which) {
-                                DialogInterface.BUTTON_POSITIVE -> {
-                                    ioSafe {
-                                        RepositoryManager.removeRepository(
-                                            uiContext.applicationContext,
-                                            repo
-                                        )
-                                        extensionViewModel.loadStats()
-                                        extensionViewModel.loadRepositories()
-                                    }
+                            if (which == DialogInterface.BUTTON_POSITIVE) {
+                                ioSafe {
+                                    RepositoryManager.removeRepository(
+                                        uiContext.applicationContext,
+                                        repo
+                                    )
+                                    extensionViewModel.loadStats()
+                                    extensionViewModel.loadRepositories()
                                 }
-
-                                DialogInterface.BUTTON_NEGATIVE -> {}
                             }
                         }
 
@@ -168,192 +159,104 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
             binding.blankRepoScreen.isVisible = repos.isEmpty()
             (binding.repoRecyclerView.adapter as? RepoAdapter)?.submitList(repos.toList())
             pluginViewModel.updatePluginList(binding.root.context, repos.toList())
+
+            if (wide && !hasAppliedInitialFocus) {
+                hasAppliedInitialFocus = true
+                if (repos.isNotEmpty()) {
+                    binding.repoRecyclerView.post {
+                        binding.repoRecyclerView
+                            .findViewHolderForAdapterPosition(0)
+                            ?.itemView
+                            ?.requestFocus()
+                            ?: binding.checkUpdateButton.requestFocus()
+                    }
+                } else {
+                    binding.checkUpdateButton.post {
+                        binding.checkUpdateButton.requestFocus()
+                    }
+                }
+            }
         }
 
         observeNullable(extensionViewModel.pluginStats) { value ->
-            binding.apply {
-                if (value == null) {
-                    pluginStorageAppbar.isVisible = false
-                    return@observeNullable
-                }
-
-                pluginStorageAppbar.isVisible = true
-                if (value.total == 0) {
-                    pluginDownload.setLayoutWidth(1)
-                    pluginDisabled.setLayoutWidth(0)
-                    pluginNotDownloaded.setLayoutWidth(0)
-                } else {
-                    pluginDownload.setLayoutWidth(value.downloaded)
-                    pluginDisabled.setLayoutWidth(value.disabled)
-                    pluginNotDownloaded.setLayoutWidth(value.notDownloaded)
-                }
-                pluginNotDownloadedTxt.setText(value.notDownloadedText)
-                pluginDisabledTxt.setText(value.disabledText)
-                pluginDownloadTxt.setText(value.downloadedText)
+            if (value == null) {
+                binding.settingsStatsSummary.text = ""
+                binding.installedPluginsLabel.text = "Installed Extensions"
+                return@observeNullable
             }
+            binding.settingsStatsSummary.text =
+                "${value.downloaded} installed · ${value.notDownloaded} available"
+            binding.installedPluginsLabel.text = "Installed (${value.downloaded})"
         }
 
-        binding.pluginStorageAppbar.setOnClickListener {
-            findNavController().navigate(
-                R.id.navigation_settings_extensions_to_navigation_settings_plugins,
-                PluginsFragment.newLocalInstance(
-                    getString(R.string.extensions),
-                )
-            )
-        }
+        reloadRepositories()
+    }
 
-        binding.pluginRecyclerView.apply {
-            setLinearListLayout(
-                isHorizontal = false,
-                nextDown = FOCUS_SELF,
-                nextRight = FOCUS_SELF,
-            )
-            setRecycledViewPool(PluginAdapter.sharedPool)
-            adapter =
-                PluginAdapter(true) {
-                    val urls = extensionViewModel.repositories.value?.toList() ?: emptyList()
-                    pluginViewModel.handlePluginAction(activity, urls, it, false)
-                }
-        }
+    private fun openAddRepositoryDialog() {
+        val ctx = context ?: return
+        val dialogBinding = AddRepoInputBinding.inflate(LayoutInflater.from(ctx), null, false)
+        val dialog = AlertDialog.Builder(ctx, R.style.AlertDialogCustom)
+            .setView(dialogBinding.root)
+            .create()
+        dialog.show()
 
-        observe(pluginViewModel.filteredPlugins) { (scrollToTop, list) ->
-            (binding.pluginRecyclerView.adapter as? PluginAdapter)?.submitList(list)
-            if (scrollToTop) {
-                binding.pluginRecyclerView.scrollToPosition(0)
-            }
-        }
-
-        binding.settingsToolbar.apply {
-            val searchItem = menu?.findItem(R.id.search_button)
-            val searchView = searchItem?.actionView as? SearchView
-
-            searchItem?.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-                override fun onMenuItemActionCollapse(p0: MenuItem): Boolean {
-                    binding.pluginRecyclerView.isVisible = false
-                    binding.repoRecyclerView.isVisible = true
-                    return true
-
-                }
-
-                override fun onMenuItemActionExpand(p0: MenuItem): Boolean {
-                    binding.pluginRecyclerView.isVisible = true
-                    binding.repoRecyclerView.isVisible = false
-                    return true
-                }
-            })
-
-            // Don't go back if active query
-            setNavigationOnClickListener {
-                if (searchView?.isIconified == false) {
-                    searchView.isIconified = true
-                } else {
-                    dispatchBackPressed()
-                }
-            }
-
-            searchView?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-                override fun onQueryTextSubmit(query: String?): Boolean {
-                    pluginViewModel.search(query)
-                    return true
-                }
-
-                override fun onQueryTextChange(newText: String?): Boolean {
-                    pluginViewModel.search(newText)
-                    return true
-                }
-            })
-        }
-
-
-        val addRepositoryClick = View.OnClickListener {
-            val ctx = context ?: return@OnClickListener
-            val binding = AddRepoInputBinding.inflate(LayoutInflater.from(ctx), null, false)
-            val builder =
-                AlertDialog.Builder(ctx, R.style.AlertDialogCustom)
-                    .setView(binding.root)
-
-            val dialog = builder.create()
-            dialog.show()
-            (activity?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip?.getItemAt(
-                0
-            )?.text?.toString()?.let { copiedText ->
+        (activity?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.primaryClip?.getItemAt(0)?.text?.toString()?.let { copiedText ->
                 if (copiedText.contains(RepoAdapter.SHAREABLE_REPO_SEPARATOR)) {
-                    // text is of format <repository name> : <repository url>
                     val (name, url) = copiedText.split(
                         RepoAdapter.SHAREABLE_REPO_SEPARATOR,
                         limit = 2
                     )
-                    binding.repoUrlInput.setText(url.trim())
-                    binding.repoNameInput.setText(name.trim())
-                } else {
-                    binding.repoUrlInput.setText(copiedText)
+                    dialogBinding.repoUrlInput.setText(url.trim())
+                    dialogBinding.repoNameInput.setText(name.trim())
+                } else if (copiedText.startsWith("http")) {
+                    dialogBinding.repoUrlInput.setText(copiedText.trim())
                 }
             }
 
-            binding.applyBtt.setOnClickListener secondListener@{
-                val name = binding.repoNameInput.text?.toString()
-                val urlInput = binding.repoUrlInput.text?.toString()
-                if (urlInput.isNullOrEmpty()) {
-                    showToast(R.string.error_invalid_url, Toast.LENGTH_SHORT)
-                    return@secondListener
-                }
-                binding.applyBtt.showProgress()
-                ioSafe {
-                    try {
-                        val url = RepositoryManager.parseRepoUrl(urlInput)
-                        if (url.isNullOrBlank()) {
-                            showToast(R.string.error_invalid_data, Toast.LENGTH_SHORT)
-                            return@ioSafe
-                        }
-                        val repository = RepositoryManager.parseRepository(url)
-
-                        // Exit if wrong repository
-                        if (repository == null) {
-                            showToast(R.string.no_repository_found_error, Toast.LENGTH_LONG)
-                            return@ioSafe
-                        }
-
-                        val fixedName = if (!name.isNullOrBlank()) name
-                        else repository.name
-                        val newRepo = RepositoryData(repository.iconUrl, fixedName, url, repository.description)
-                        RepositoryManager.addRepository(newRepo)
-                        extensionViewModel.loadStats()
-                        extensionViewModel.loadRepositories()
-
-                        dialog.dismissSafe(activity) // Only dismiss if the repo was added
-
-                        val plugins = RepositoryManager.getRepoPlugins(newRepo)
-                        if (plugins.isNullOrEmpty()) {
-                            showToast(R.string.no_plugins_found_error, Toast.LENGTH_LONG)
-                            return@ioSafe
-                        }
-
-                        this@ExtensionsFragment.activity?.addRepositoryDialog(
-                            newRepo
-                        )
-                    } finally {
-                        binding.applyBtt.hideProgress()
+        dialogBinding.applyBtt.setOnClickListener secondListener@{
+            val name = dialogBinding.repoNameInput.text?.toString()
+            val urlInput = dialogBinding.repoUrlInput.text?.toString()
+            if (urlInput.isNullOrEmpty()) {
+                showToast(R.string.error_invalid_url, Toast.LENGTH_SHORT)
+                return@secondListener
+            }
+            dialogBinding.applyBtt.showProgress()
+            ioSafe {
+                try {
+                    val url = RepositoryManager.parseRepoUrl(urlInput)
+                    if (url.isNullOrBlank()) {
+                        showToast(R.string.error_invalid_data, Toast.LENGTH_SHORT)
+                        return@ioSafe
                     }
+                    val repository = RepositoryManager.parseRepository(url)
+                    if (repository == null) {
+                        showToast(R.string.no_repository_found_error, Toast.LENGTH_LONG)
+                        return@ioSafe
+                    }
+
+                    val fixedName = if (!name.isNullOrBlank()) name else repository.name
+                    val newRepo = RepositoryData(repository.iconUrl, fixedName, url, repository.description)
+                    RepositoryManager.addRepository(newRepo)
+                    extensionViewModel.loadStats()
+                    extensionViewModel.loadRepositories()
+
+                    dialog.dismissSafe(activity)
+
+                    val plugins = RepositoryManager.getRepoPlugins(newRepo)
+                    if (plugins.isNullOrEmpty()) {
+                        showToast(R.string.no_plugins_found_error, Toast.LENGTH_LONG)
+                        return@ioSafe
+                    }
+
+                    this@ExtensionsFragment.activity?.addRepositoryDialog(newRepo)
+                } finally {
+                    dialogBinding.applyBtt.hideProgress()
                 }
             }
-            binding.cancelBtt.setOnClickListener {
-                dialog.dismissSafe(activity)
-            }
         }
-
-
-        val isTv = isLayout(TV)
-        binding.apply {
-            addRepoButton.isGone = isTv
-            addRepoButtonImageviewHolder.isVisible = isTv
-
-            // Band-aid for Fire TV
-            pluginStorageAppbar.isFocusableInTouchMode = isTv
-            addRepoButtonImageview.isFocusableInTouchMode = isTv
-
-            addRepoButton.setOnClickListener(addRepositoryClick)
-            addRepoButtonImageview.setOnClickListener(addRepositoryClick)
+        dialogBinding.cancelBtt.setOnClickListener {
+            dialog.dismissSafe(activity)
         }
-        reloadRepositories()
     }
 }
