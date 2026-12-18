@@ -34,9 +34,9 @@
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:letterSpacing="0.14"
+                android:letterSpacing="0.05"
                 android:maxLines="1"
-                android:text="CLOUDSTREAMLIT"
+                android:text="cloudstreamTV"
                 android:textColor="@color/obsidian_text"
                 android:textSize="13.5sp"
                 android:textStyle="bold" />

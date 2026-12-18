@@ -85,7 +85,7 @@ object InAppUpdater {
             app.get(url, headers = headers).text
         ).toList()
 
-        // Matches both `cloudstreamlit-v4.9.5-lite.apk` and `4.9.5.apk`
+        // Matches `cloudstreamTV-v4.9.8-lite.apk`, `cloudstreamlit-v4.9.5-lite.apk`, and `4.9.5.apk`
         val versionRegex = Regex("""(.*?((\d+)\.(\d+)\.(\d+)).*\.apk)""", RegexOption.IGNORE_CASE)
         val versionRegexLocal = Regex("""(.*?((\d+)\.(\d+)\.(\d+)).*)""")
 
@@ -146,7 +146,7 @@ object InAppUpdater {
     private suspend fun Activity.downloadUpdate(url: String): Boolean {
         try {
             Log.d(LOG_TAG, "Downloading update: $url")
-            val appUpdateName = "cloudstreamlit"
+            val appUpdateName = "cloudstreamTV"
             val appUpdateSuffix = "apk"
 
             // Delete all old updates

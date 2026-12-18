@@ -45,9 +45,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="9dp"
                     android:ellipsize="end"
-                    android:letterSpacing="0.16"
+                    android:letterSpacing="0.06"
                     android:maxLines="1"
-                    android:text="TV-LIVE"
+                    android:text="cloudstreamTV"
                     android:textColor="@color/obsidian_text"
                     android:textSize="13sp"
                     android:textStyle="bold" />

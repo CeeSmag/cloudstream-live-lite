@@ -1,4 +1,4 @@
-# cloudstreamlit
+# cloudstreamTV
 
 Lightweight Android **Live TV** player for **Android Phones, Tablets, and Android TV**, built for minimal APK size (~7 MB), low RAM usage (~125 MB during HD playback), and fast hardware-accelerated HLS streaming.
 
@@ -20,7 +20,7 @@ Lightweight Android **Live TV** player for **Android Phones, Tablets, and Androi
 
 ## Installation
 
-1. Download the latest `cloudstreamlit-v*.apk` from [Releases](https://github.com/CeeSmag/cloudstream-live-lite/releases).
+1. Download the latest `cloudstreamTV-v*.apk` from [Releases](https://github.com/CeeSmag/cloudstream-live-lite/releases).
 2. Install on Android 6.0+ (`arm64-v8a` / `armeabi-v7a`, Android Phone/Tablet or Android TV).
 3. Open **Settings** → **Arabic Live TV** to install the Live TV extension.
 
