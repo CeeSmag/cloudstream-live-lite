@@ -113,6 +113,18 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
             openAddRepositoryDialog()
         }
 
+        binding.restoreDefaultRepoCard.setOnClickListener {
+            hasAppliedInitialFocus = false
+            ioSafe {
+                RepositoryManager.addRepository(RepositoryManager.DEFAULT_LIVE_REPO)
+                extensionViewModel.loadStats()
+                extensionViewModel.loadRepositories()
+                main {
+                    showToast("Restored Arabic Live TV repository", Toast.LENGTH_SHORT)
+                }
+            }
+        }
+
         binding.repoRecyclerView.apply {
             itemAnimator = null
             setLinearListLayout(
@@ -155,8 +167,14 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
         }
 
         observe(extensionViewModel.repositories) { repos ->
+            val missingDefault = repos.none { it.url == RepositoryManager.DEFAULT_LIVE_REPO.url }
+            binding.restoreDefaultRepoCard.isVisible = missingDefault
+            val nextDownFromActions = if (missingDefault) R.id.restore_default_repo_card else R.id.repo_recycler_view
+            binding.addRepoCard.nextFocusDownId = nextDownFromActions
+            binding.installedPluginsCard.nextFocusDownId = nextDownFromActions
+
             binding.repoRecyclerView.isVisible = repos.isNotEmpty()
-            binding.blankRepoScreen.isVisible = repos.isEmpty()
+            binding.blankRepoScreen.isVisible = repos.isEmpty() && !missingDefault
             (binding.repoRecyclerView.adapter as? RepoAdapter)?.submitList(repos.toList())
             pluginViewModel.updatePluginList(binding.root.context, repos.toList())
 
@@ -169,6 +187,10 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
                             ?.itemView
                             ?.requestFocus()
                             ?: binding.checkUpdateButton.requestFocus()
+                    }
+                } else if (missingDefault) {
+                    binding.restoreDefaultRepoCard.post {
+                        binding.restoreDefaultRepoCard.requestFocus()
                     }
                 } else {
                     binding.checkUpdateButton.post {
@@ -229,9 +251,13 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
                         showToast(R.string.error_invalid_data, Toast.LENGTH_SHORT)
                         return@ioSafe
                     }
-                    val repository = RepositoryManager.parseRepository(url)
+                    val repoResult = RepositoryManager.parseRepositoryDetailed(url)
+                    val repository = repoResult.data
                     if (repository == null) {
-                        showToast(R.string.no_repository_found_error, Toast.LENGTH_LONG)
+                        showToast(
+                            repoResult.error ?: getString(R.string.no_repository_found_error),
+                            Toast.LENGTH_LONG
+                        )
                         return@ioSafe
                     }
 

@@ -20,9 +20,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 
 /**
  * Comes with the app, always available in the app, non removable.
@@ -131,10 +140,56 @@ object RepositoryManager {
         return "sha256-" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    data class FetchResult<T>(
+        val data: T?,
+        val error: String? = null,
+    )
+
+    fun describeNetworkError(t: Throwable): String {
+        val chain = mutableListOf<Throwable>()
+        var cur: Throwable? = t
+        while (cur != null && chain.size < 10) {
+            chain.add(cur)
+            cur = cur.cause
+        }
+        return when {
+            chain.any { it is CertificateExpiredException || it is CertificateNotYetValidException } ->
+                "SSL certificate error — check your TV's Date & Time settings"
+
+            chain.any { it is CertPathValidatorException || it is SSLHandshakeException || it is SSLException } ->
+                "SSL/HTTPS error — check your TV's Date & Time or network"
+
+            chain.any { it is UnknownHostException } ->
+                "DNS / network error — could not resolve server (check Wi-Fi or DNS)"
+
+            chain.any { it is SocketTimeoutException } ->
+                "Connection timed out — server or ISP did not respond"
+
+            chain.any { it is ConnectException } ->
+                "Connection refused — host may be blocked by your router or ISP"
+
+            chain.any { it is SerializationException } ->
+                "Invalid repository format — URL must point to a valid repo.json"
+
+            else -> {
+                val msg = t.localizedMessage?.take(90)?.takeIf { it.isNotBlank() }
+                if (msg != null) "Network error: $msg" else "Could not reach repository server"
+            }
+        }
+    }
+
     fun convertRawGitUrl(url: String): String = url
 
     suspend fun parseRepoUrl(url: String): String? {
         val fixedUrl = url.trim()
+        // Auto-convert standard GitHub repo page URL (https://github.com/user/repo) to raw repo.json
+        val githubRepoRegex = Regex("""^https?://(?:www\.)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$""")
+        githubRepoRegex.matchEntire(fixedUrl)?.let { match ->
+            val owner = match.groupValues[1]
+            val repo = match.groupValues[2]
+            return "https://raw.githubusercontent.com/$owner/$repo/master/repo.json"
+        }
+
         return if (fixedUrl.contains("^https?://".toRegex())) {
             fixedUrl
         } else if (fixedUrl.contains("^(cloudstreamrepo://)|(https://cs\\.repo/\\??)".toRegex())) {
@@ -162,22 +217,69 @@ object RepositoryManager {
         } else null
     }
 
-    suspend fun parseRepository(url: String): Repository? {
-        return safeAsync {
-            // Take manifestVersion and such into account later
-            app.get(convertRawGitUrl(url), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
-                .parsedSafe<Repository>()
+    suspend fun parseRepositoryDetailed(url: String): FetchResult<Repository> {
+        return try {
+            val response = app.get(convertRawGitUrl(url), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            if (!response.isSuccessful) {
+                return FetchResult(
+                    null,
+                    if (response.code == 404) {
+                        "Repository file not found (HTTP 404) — check the repo.json URL"
+                    } else {
+                        "Server returned HTTP ${response.code}"
+                    }
+                )
+            }
+            val parsed = response.parsedSafe<Repository>()
+            if (parsed == null) {
+                FetchResult(null, "Invalid repository JSON — make sure the URL ends with repo.json")
+            } else {
+                FetchResult(parsed, null)
+            }
+        } catch (t: Throwable) {
+            logError(t)
+            FetchResult(null, describeNetworkError(t))
         }
     }
 
-    private suspend fun parsePlugins(pluginUrls: String): List<SitePlugin> {
-        // Take manifestVersion and such into account later
+    suspend fun parseRepository(url: String): Repository? {
+        return parseRepositoryDetailed(url).data
+    }
+
+    private suspend fun parsePluginsDetailed(pluginUrls: String): FetchResult<List<SitePlugin>> {
         return try {
-            app.get(convertRawGitUrl(pluginUrls), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
-                .parsed<Array<SitePlugin>>().toList()
+            val response = app.get(convertRawGitUrl(pluginUrls), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            if (!response.isSuccessful) {
+                return FetchResult(null, "Plugin list returned HTTP ${response.code}")
+            }
+            FetchResult(response.parsed<Array<SitePlugin>>().toList(), null)
         } catch (t: Throwable) {
             logError(t)
-            emptyList()
+            FetchResult(null, describeNetworkError(t))
+        }
+    }
+
+    /**
+     * Gets all plugins from repositories and pairs them with the repository url,
+     * preserving any network/SSL/DNS error message for the UI.
+     */
+    suspend fun getRepoPluginsDetailed(repositoryData: RepositoryData): FetchResult<List<PluginWrapper>> {
+        val repoResult = parseRepositoryDetailed(repositoryData.url)
+        val repo = repoResult.data ?: return FetchResult(null, repoResult.error)
+        var firstError: String? = null
+        val list = repo.pluginLists.amap { url ->
+            val res = parsePluginsDetailed(url)
+            if (res.error != null && firstError == null) {
+                firstError = res.error
+            }
+            res.data.orEmpty().map {
+                PluginWrapper(repo, repositoryData, it)
+            }
+        }.flatten()
+        return if (list.isEmpty() && firstError != null) {
+            FetchResult(null, firstError)
+        } else {
+            FetchResult(list, null)
         }
     }
 
@@ -185,13 +287,7 @@ object RepositoryManager {
      * Gets all plugins from repositories and pairs them with the repository url
      */
     suspend fun getRepoPlugins(repositoryData: RepositoryData): List<PluginWrapper>? {
-        val repo = parseRepository(repositoryData.url) ?: return null
-        val list = repo.pluginLists.amap { url ->
-            parsePlugins(url).map {
-                PluginWrapper(repo, repositoryData, it)
-            }
-        }.flatten()
-        return list
+        return getRepoPluginsDetailed(repositoryData).data
     }
 
     suspend fun downloadPluginToFile(

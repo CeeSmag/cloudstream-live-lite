@@ -56,6 +56,12 @@ class PluginsViewModel : ViewModel() {
     private var _filteredPlugins = MutableLiveData<PluginViewDataUpdate>()
     var filteredPlugins: LiveData<PluginViewDataUpdate> = _filteredPlugins
 
+    private val _loadError = MutableLiveData<String?>(null)
+    val loadError: LiveData<String?> = _loadError
+
+    private val _isLoading = MutableLiveData<Boolean>(false)
+    val isLoading: LiveData<Boolean> = _isLoading
+
     val tvTypes = mutableListOf<String>()
     var selectedLanguages = listOf<String>()
     private var currentQuery: String? = null
@@ -72,19 +78,29 @@ class PluginsViewModel : ViewModel() {
             return getPluginPath(context, pluginName, repositoryUrl).exists()
         }
 
+        private suspend fun getPluginsDetailed(
+            repository: RepositoryData,
+            canUseCache: Boolean = true
+        ): RepositoryManager.FetchResult<List<PluginWrapper>> {
+            Log.i(TAG, "getPlugins = $repository")
+            if (canUseCache && repositoryCache.containsKey(repository.url)) {
+                repositoryCache[repository.url]?.let { cached ->
+                    if (cached.isNotEmpty()) {
+                        return RepositoryManager.FetchResult(cached, null)
+                    }
+                }
+            }
+
+            val result = RepositoryManager.getRepoPluginsDetailed(repository)
+            result.data?.takeIf { it.isNotEmpty() }?.let { repositoryCache[repository.url] = it }
+            return result
+        }
+
         private suspend fun getPlugins(
             repository: RepositoryData,
             canUseCache: Boolean = true
         ): List<PluginWrapper> {
-            Log.i(TAG, "getPlugins = $repository")
-            if (canUseCache && repositoryCache.containsKey(repository.url)) {
-                repositoryCache[repository.url]?.let {
-                    return it
-                }
-            }
-
-            return RepositoryManager.getRepoPlugins(repository)
-                ?.also { repositoryCache[repository.url] = it } ?: emptyList()
+            return getPluginsDetailed(repository, canUseCache).data ?: emptyList()
         }
 
         /**
@@ -204,13 +220,28 @@ class PluginsViewModel : ViewModel() {
         }
     }
 
-    private suspend fun updatePluginListPrivate(context: Context, repositories: List<RepositoryData>) {
+    private suspend fun updatePluginListPrivate(
+        context: Context,
+        repositories: List<RepositoryData>,
+        forceRefresh: Boolean = false,
+    ) {
+        _isLoading.postValue(true)
+        _loadError.postValue(null)
+
         val isAdult = PreferenceManager.getDefaultSharedPreferences(context)
             .getStringSet(context.getString(R.string.prefer_media_type_key), emptySet())
             ?.contains(TvType.NSFW.ordinal.toString()) == true
 
+        var firstError: String? = null
         val plugins = repositories.flatMap { repositoryUrl ->
-            getPlugins(repositoryUrl)
+            if (forceRefresh) {
+                repositoryCache.remove(repositoryUrl.url)
+            }
+            val result = getPluginsDetailed(repositoryUrl, canUseCache = !forceRefresh)
+            if (result.error != null && firstError == null) {
+                firstError = result.error
+            }
+            result.data.orEmpty()
         }
 
         val list = plugins.filter {
@@ -221,6 +252,8 @@ class PluginsViewModel : ViewModel() {
         }
 
         this.plugins = list
+        _isLoading.postValue(false)
+        _loadError.postValue(if (list.isEmpty()) firstError else null)
         _filteredPlugins.postValue(
             false to list.filterTvTypes().filterLang().sortByQuery(currentQuery)
         )
@@ -280,17 +313,22 @@ class PluginsViewModel : ViewModel() {
 
     fun clear() {
         currentQuery = null
+        _loadError.postValue(null)
+        _isLoading.postValue(false)
         _filteredPlugins.postValue(
             false to emptyList()
         )
     }
 
-    fun updatePluginList(context: Context?, repositories: List<RepositoryData>) =
-        viewModelScope.launchSafe {
-            if (context == null) return@launchSafe
-            Log.i(TAG, "updatePluginList = $repositories")
-            updatePluginListPrivate(context, repositories)
-        }
+    fun updatePluginList(
+        context: Context?,
+        repositories: List<RepositoryData>,
+        forceRefresh: Boolean = false,
+    ) = viewModelScope.launchSafe {
+        if (context == null) return@launchSafe
+        Log.i(TAG, "updatePluginList = $repositories (forceRefresh=$forceRefresh)")
+        updatePluginListPrivate(context, repositories, forceRefresh = forceRefresh)
+    }
 
     fun search(query: String?) {
         currentQuery = query

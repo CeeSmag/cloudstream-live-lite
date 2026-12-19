@@ -104,8 +104,31 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
             }
         }
 
+        binding.pluginsRetryBtn.setOnClickListener {
+            pluginViewModel.updatePluginList(context, listOf(repositoryData), forceRefresh = true)
+        }
+
+        observe(pluginViewModel.isLoading) { loading ->
+            binding.pluginsLoading.isVisible = loading
+        }
+
+        observe(pluginViewModel.loadError) { error ->
+            val hasError = !error.isNullOrBlank()
+            binding.pluginsErrorContainer.isVisible = hasError
+            if (hasError) {
+                binding.pluginsErrorText.text = error
+                if (wide) {
+                    binding.pluginsRetryBtn.post { binding.pluginsRetryBtn.requestFocus() }
+                }
+            }
+        }
+
         observe(pluginViewModel.filteredPlugins) { (scrollToTop, list) ->
             (binding.pluginRecyclerView.adapter as? PluginAdapter)?.submitList(list)
+            binding.pluginRecyclerView.isVisible = list.isNotEmpty()
+            if (list.isNotEmpty()) {
+                binding.pluginsErrorContainer.isVisible = false
+            }
             if (scrollToTop) {
                 binding.pluginRecyclerView.scrollToPosition(0)
             }
