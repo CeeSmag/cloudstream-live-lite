@@ -20,6 +20,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -126,7 +127,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         if (userPaused || player.playbackState != Player.STATE_BUFFERING) return
 
         Log.w(TAG, "Stream stalled in BUFFERING for ${BUFFERING_STALL_TIMEOUT_MS}ms (attempt #$stallRecoveryAttempts)")
-        if (stallRecoveryAttempts < 2) {
+        if (hasStartedPlayingCurrentLink && stallRecoveryAttempts < 2) {
             stallRecoveryAttempts++
             player.seekToDefaultPosition()
             player.playWhenReady = true
@@ -141,12 +142,74 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             currentLinkIndex = (currentLinkIndex + 1) % links.size
             showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
             playLinkAt(currentLinkIndex)
+        } else if (!hasStartedPlayingCurrentLink) {
+            // Initial connect timed out / hung indefinitely — show clear offline feedback instead of spinning forever
+            releasePlayer()
+            showStreamError(
+                title = "Channel Offline",
+                message = "This channel's server is not responding (offline or unreachable)."
+            )
         } else {
             stallRecoveryAttempts = 0
             player.seekToDefaultPosition()
             player.prepare()
             player.play()
         }
+    }
+
+    private fun describePlaybackError(error: PlaybackException): Pair<String, String> {
+        val cause = error.cause
+        val httpStatus = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return when {
+            httpStatus == 401 || httpStatus == 403 ->
+                "Stream Restricted" to "This stream is geo-blocked or restricted by the broadcaster (HTTP $httpStatus)."
+
+            httpStatus == 404 || httpStatus == 410 ->
+                "Stream Unavailable" to "This stream link is no longer available on the server (HTTP $httpStatus)."
+
+            httpStatus != null && httpStatus >= 500 ->
+                "Channel Server Error" to "The channel's streaming server returned an error (HTTP $httpStatus)."
+
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                cause is java.net.SocketTimeoutException ->
+                "Channel Offline" to "This channel's server timed out — it appears offline or unreachable."
+
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                cause is java.net.ConnectException ||
+                cause is java.net.UnknownHostException ->
+                "Channel Offline" to "Could not connect to this channel's stream server (offline or blocked)."
+
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                "Stream Format Error" to "This channel's stream format could not be played on this device."
+
+            else ->
+                "Stream Unavailable" to "Unable to play this channel right now (${error.errorCodeName.lowercase().replace('_', ' ')})."
+        }
+    }
+
+    private fun showStreamError(title: String, message: String) {
+        val b = binding ?: return
+        cancelBufferingWatchdog()
+        uiHandler.removeCallbacks(hideControlsRunnable)
+        b.playerLoading.isVisible = false
+        b.playerControlsOverlay.isVisible = false
+        b.playerErrorTitle.text = title
+        val entry = generator?.currentEntry
+        b.playerErrorChannel.text = if (entry != null) "CH ${entry.number} · ${entry.name}" else ""
+        b.playerErrorChannel.isVisible = entry != null
+        b.playerErrorMessage.text = message
+        val hasMultiple = (generator?.playlist?.size ?: 0) > 1
+        b.playerErrorNextBtn.isVisible = hasMultiple
+        b.playerErrorChannelsBtn.isVisible = generator?.playlist?.isNotEmpty() == true
+        b.playerErrorOverlay.isVisible = true
+        b.playerErrorRetryBtn.post { b.playerErrorRetryBtn.requestFocus() }
+    }
+
+    private fun hideStreamError() {
+        binding?.playerErrorOverlay?.isVisible = false
     }
 
     private fun scheduleBufferingWatchdog() {
@@ -171,6 +234,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
                 Player.STATE_READY -> {
                     b.playerLoading.isVisible = false
+                    hideStreamError()
                     cancelBufferingWatchdog()
                     hasStartedPlayingCurrentLink = true
                     liveRecoveryAttempts = 0
@@ -220,7 +284,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     cause is BehindLiveWindowException ||
                     cause is HlsPlaylistTracker.PlaylistStuckException
 
-            if (isLiveRecoverable && liveRecoveryAttempts < MAX_LIVE_RECOVERIES) {
+            // If stream was already playing, retry up to MAX_LIVE_RECOVERIES; on initial dead connect, fail fast
+            val maxRetries = if (hasStartedPlayingCurrentLink) MAX_LIVE_RECOVERIES else 1
+            if (isLiveRecoverable && liveRecoveryAttempts < maxRetries) {
                 liveRecoveryAttempts++
                 exoPlayer?.let { p ->
                     p.seekToDefaultPosition()
@@ -234,19 +300,13 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             if (links.size > 1 && failedLinksTried + 1 < links.size) {
                 failedLinksTried++
                 currentLinkIndex = (currentLinkIndex + 1) % links.size
-                if (hasStartedPlayingCurrentLink) {
-                    showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
-                }
+                showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
                 playLinkAt(currentLinkIndex)
                 return
             }
 
-            binding?.playerLoading?.isVisible = false
-            showControls(autoHide = false)
-            showToast(
-                error.localizedMessage ?: getString(R.string.error_loading_links_toast),
-                Toast.LENGTH_SHORT
-            )
+            val (errTitle, errMsg) = describePlaybackError(error)
+            showStreamError(errTitle, errMsg)
         }
     }
 
@@ -331,6 +391,22 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         binding.playerReloadBtn.setOnClickListener {
             userPaused = false
             reloadChannelLinks(clearCache = true)
+        }
+
+        binding.playerErrorRetryBtn.setOnClickListener {
+            hideStreamError()
+            userPaused = false
+            reloadChannelLinks(clearCache = true)
+        }
+
+        binding.playerErrorNextBtn.setOnClickListener {
+            hideStreamError()
+            zapChannel(+1)
+        }
+
+        binding.playerErrorChannelsBtn.setOnClickListener {
+            hideStreamError()
+            setChannelOverlayVisible(true)
         }
 
         CommonActivity.keyEventListener = playerKeyListener
@@ -431,6 +507,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         userPaused = false
 
         val entry = gen.currentEntry ?: return
+        hideStreamError()
         homeViewModel.setPlayingChannelUrl(entry.url)
         updateHeaderForCurrentChannel()
         refreshOverlayList()
@@ -463,6 +540,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val b = binding ?: return false
         val channelOverlayOpen = b.playerChannelOverlay.isVisible
         val controlsVisible = b.playerControlsOverlay.isVisible
+        val errorVisible = b.playerErrorOverlay.isVisible
 
         return when (event.keyCode) {
             KeyEvent.KEYCODE_CHANNEL_UP,
@@ -525,6 +603,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (errorVisible) {
+                    return false // Let focused Retry / Next Channel / Channels button handle OK
+                }
                 if (channelOverlayOpen) {
                     val focused = activity?.currentFocus
                     val itemView = focused?.let { b.playerOverlayRecycler.findContainingItemView(it) }
@@ -554,6 +635,23 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (errorVisible) {
+                    return when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            hideStreamError()
+                            zapChannel(+1)
+                            true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            hideStreamError()
+                            zapChannel(-1)
+                            true
+                        }
+
+                        else -> false // LEFT / RIGHT move between Retry, Next Channel, Channels
+                    }
+                }
                 if (channelOverlayOpen) {
                     val focused = activity?.currentFocus
                     val itemView = focused?.let { b.playerOverlayRecycler.findContainingItemView(it) }
@@ -672,6 +770,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val entry = activeGen.currentEntry ?: return
         homeViewModel.setPlayingChannelUrl(entry.url)
 
+        hideStreamError()
         binding?.playerLoading?.isVisible = true
         binding?.playerChannelTitle?.text = "CH ${entry.number} · ${entry.name}"
         binding?.playerStreamSubtitle?.text = "${entry.groupName} · ${getString(R.string.loading)}"
@@ -687,10 +786,11 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 links.clear()
                 links.addAll(sorted)
                 if (links.isEmpty()) {
-                    binding?.playerLoading?.isVisible = false
                     binding?.playerStreamSubtitle?.text = getString(R.string.no_links_found_toast)
-                    showControls(autoHide = false)
-                    showToast(R.string.no_links_found_toast, Toast.LENGTH_SHORT)
+                    showStreamError(
+                        title = "No Streams Found",
+                        message = "No working stream links were found for this channel."
+                    )
                 } else {
                     currentLinkIndex = 0
                     playLinkAt(0)
@@ -858,8 +958,10 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 currentLinkIndex = (currentLinkIndex + 1) % links.size
                 playLinkAt(currentLinkIndex)
             } else {
-                binding?.playerLoading?.isVisible = false
-                showToast(t.localizedMessage ?: getString(R.string.error_loading_links_toast))
+                showStreamError(
+                    title = "Stream Unavailable",
+                    message = t.localizedMessage ?: getString(R.string.error_loading_links_toast)
+                )
             }
         }
     }
