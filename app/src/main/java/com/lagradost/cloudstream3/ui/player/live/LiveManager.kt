@@ -5,12 +5,12 @@ import androidx.media3.common.Player
 import java.lang.ref.WeakReference
 
 // How much margin from the live point is still considered "live"
-const val LIVE_MARGIN = 6_000L
+const val LIVE_MARGIN = 10_000L
 
 // How many ms should we be behind the real live point?
-// Too low, and we cannot pre-buffer
-// Too high, and we are no longer live
-const val PREFERRED_LIVE_OFFSET = 5_000L
+// Public IPTV HLS streams commonly use 6-10s segments; 15s gives a ~2-segment cushion
+// to absorb server jitter without hitting the live edge wall.
+const val PREFERRED_LIVE_OFFSET = 15_000L
 
 // An extra offset from the optimal calculated timestamp
 // This is to account for chunk updates not always being the same size

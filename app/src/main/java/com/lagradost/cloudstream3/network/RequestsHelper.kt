@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.nicehttp.Requests
 import com.lagradost.nicehttp.ignoreAllSSLErrors
 import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.Headers
 import okhttp3.Headers.Companion.toHeaders
@@ -52,6 +53,9 @@ private var sharedClient: OkHttpClient? = null
 
 @Volatile
 private var sharedDohClient: OkHttpClient? = null
+
+@Volatile
+private var sharedStreamingClient: OkHttpClient? = null
 
 /**
  * Lightweight zero-dependency DNS resolver for Android TV & Mobile:
@@ -202,6 +206,26 @@ private fun buildDohRetryClient(context: Context, ignoreSSL: Boolean): OkHttpCli
 
 fun Requests.initClient(context: Context, ignoreSSL: Boolean = false) {
     this.baseClient = buildDefaultClient(context, ignoreSSL)
+}
+
+/**
+ * Dedicated low-overhead OkHttpClient for live video streaming (.ts / .m3u8 / .mpd segments):
+ * - cache(null): eliminates flash disk I/O thrashing on Android TVs
+ * - larger keep-alive ConnectionPool (8 sockets, 2 min) for instant consecutive chunk reuse
+ * - retryOnConnectionFailure(true) + SmartFallbackDns & DoH/jsDelivr resilience
+ */
+fun buildStreamingClient(context: Context): OkHttpClient {
+    sharedStreamingClient?.let { return it }
+    val base = buildDefaultClient(context, ignoreSSL = false)
+    val client = base.newBuilder()
+        .cache(null)
+        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+    sharedStreamingClient = client
+    return client
 }
 
 fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClient {

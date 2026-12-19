@@ -25,17 +25,22 @@ import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.USER_AGENT
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.databinding.FragmentPlayerBinding
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.network.buildStreamingClient
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.home.LiveChannelAdapter
@@ -63,6 +68,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         private const val CONTROLS_AUTO_HIDE_MS = 2_500L
         private const val ZAP_DEBOUNCE_MS = 250L
         private const val ZAP_TOAST_MS = 1_500L
+        private const val BUFFERING_STALL_TIMEOUT_MS = 14_000L
+        private const val MAX_LIVE_RECOVERIES = 4
 
         @Volatile
         private var lastGenerator: RepoLinkGenerator? = null
@@ -90,6 +97,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private var currentLinkIndex = 0
     private var hasStartedPlayingCurrentLink = false
     private var liveRecoveryAttempts = 0
+    private var stallRecoveryAttempts = 0
+    private var failedLinksTried = 0
     private var currentResizeIdx = 0
     private var userPaused = false
     private var loadGeneration = 0
@@ -108,6 +117,48 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private val pendingZapRunnable = Runnable {
         reloadChannelLinks(clearCache = false)
     }
+    private val bufferingWatchdogRunnable = Runnable {
+        handleBufferingStall()
+    }
+
+    private fun handleBufferingStall() {
+        val player = exoPlayer ?: return
+        if (userPaused || player.playbackState != Player.STATE_BUFFERING) return
+
+        Log.w(TAG, "Stream stalled in BUFFERING for ${BUFFERING_STALL_TIMEOUT_MS}ms (attempt #$stallRecoveryAttempts)")
+        if (stallRecoveryAttempts < 2) {
+            stallRecoveryAttempts++
+            player.seekToDefaultPosition()
+            player.playWhenReady = true
+            player.prepare()
+            player.play()
+            scheduleBufferingWatchdog()
+            return
+        }
+
+        if (links.size > 1 && failedLinksTried + 1 < links.size) {
+            failedLinksTried++
+            currentLinkIndex = (currentLinkIndex + 1) % links.size
+            showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
+            playLinkAt(currentLinkIndex)
+        } else {
+            stallRecoveryAttempts = 0
+            player.seekToDefaultPosition()
+            player.prepare()
+            player.play()
+        }
+    }
+
+    private fun scheduleBufferingWatchdog() {
+        uiHandler.removeCallbacks(bufferingWatchdogRunnable)
+        if (!userPaused) {
+            uiHandler.postDelayed(bufferingWatchdogRunnable, BUFFERING_STALL_TIMEOUT_MS)
+        }
+    }
+
+    private fun cancelBufferingWatchdog() {
+        uiHandler.removeCallbacks(bufferingWatchdogRunnable)
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -115,12 +166,15 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
                     b.playerLoading.isVisible = true
+                    scheduleBufferingWatchdog()
                 }
 
                 Player.STATE_READY -> {
                     b.playerLoading.isVisible = false
+                    cancelBufferingWatchdog()
                     hasStartedPlayingCurrentLink = true
                     liveRecoveryAttempts = 0
+                    stallRecoveryAttempts = 0
                     if (!userPaused) {
                         exoPlayer?.let { p ->
                             if (!p.playWhenReady) p.playWhenReady = true
@@ -133,10 +187,12 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
                 Player.STATE_ENDED -> {
                     b.playerLoading.isVisible = false
+                    cancelBufferingWatchdog()
                     updatePlayPauseIcon()
                 }
 
                 Player.STATE_IDLE -> {
+                    cancelBufferingWatchdog()
                     updatePlayPauseIcon()
                 }
             }
@@ -145,20 +201,26 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updatePlayPauseIcon()
             if (isPlaying) {
+                cancelBufferingWatchdog()
                 scheduleAutoHide()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelBufferingWatchdog()
             Log.w(TAG, "Playback error on link #$currentLinkIndex: ${error.errorCodeName}", error)
 
             val cause = error.cause
             val isLiveRecoverable =
                 error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                     cause is BehindLiveWindowException ||
                     cause is HlsPlaylistTracker.PlaylistStuckException
 
-            if (isLiveRecoverable && liveRecoveryAttempts < 2) {
+            if (isLiveRecoverable && liveRecoveryAttempts < MAX_LIVE_RECOVERIES) {
                 liveRecoveryAttempts++
                 exoPlayer?.let { p ->
                     p.seekToDefaultPosition()
@@ -169,8 +231,12 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 return
             }
 
-            if (!hasStartedPlayingCurrentLink && currentLinkIndex + 1 < links.size) {
-                currentLinkIndex++
+            if (links.size > 1 && failedLinksTried + 1 < links.size) {
+                failedLinksTried++
+                currentLinkIndex = (currentLinkIndex + 1) % links.size
+                if (hasStartedPlayingCurrentLink) {
+                    showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
+                }
                 playLinkAt(currentLinkIndex)
                 return
             }
@@ -599,6 +665,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         currentLinkIndex = 0
         hasStartedPlayingCurrentLink = false
         liveRecoveryAttempts = 0
+        stallRecoveryAttempts = 0
+        failedLinksTried = 0
 
         val activeGen = generator ?: return
         val entry = activeGen.currentEntry ?: return
@@ -637,6 +705,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
         hasStartedPlayingCurrentLink = false
         liveRecoveryAttempts = 0
+        stallRecoveryAttempts = 0
         releasePlayer()
 
         binding?.playerLoading?.isVisible = true
@@ -658,7 +727,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 ?: USER_AGENT
             headers.keys.removeAll { it.equals("user-agent", ignoreCase = true) }
 
-            val okHttpFactory = OkHttpDataSource.Factory(app.baseClient)
+            // Dedicated streaming OkHttpClient: zero disk-cache thrashing + warm keep-alive sockets
+            val okHttpFactory = OkHttpDataSource.Factory(buildStreamingClient(ctx))
                 .setUserAgent(userAgent)
                 .apply {
                     if (headers.isNotEmpty()) {
@@ -666,20 +736,52 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
 
+            // Tolerant retry policy for jittery public IPTV HLS/DASH chunks
+            val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(5) {
+                override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                    return when (loadErrorInfo.errorCount) {
+                        1 -> 500L
+                        2 -> 1_000L
+                        3 -> 2_000L
+                        4 -> 3_000L
+                        5 -> 4_000L
+                        else -> C.TIME_UNSET
+                    }
+                }
+            }
+
             val mediaSourceFactory = DefaultMediaSourceFactory(okHttpFactory)
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
                 .setLiveTargetOffsetMs(PREFERRED_LIVE_OFFSET)
 
-            // Lean live-TV buffer config: low RAM, fast channel zapping, zero back-buffer
+            // Smooth IPTV live buffer: fast 2s start, 15s-45s cushion, 6s post-rebuffer stabilization, zero back-buffer
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    5_000,   // minBufferMs
-                    15_000,  // maxBufferMs
-                    1_500,   // bufferForPlaybackMs
-                    3_000,   // bufferForPlaybackAfterRebufferMs
+                    15_000,  // minBufferMs
+                    45_000,  // maxBufferMs
+                    2_000,   // bufferForPlaybackMs (fast channel zap)
+                    6_000,   // bufferForPlaybackAfterRebufferMs (stops micro-stutter loops)
                 )
                 .setBackBuffer(0, false)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
+
+            // Adaptive bitrate selection: steps down smoothly on bandwidth dips instead of freezing
+            val trackSelector = DefaultTrackSelector(
+                ctx,
+                AdaptiveTrackSelection.Factory(
+                    /* minDurationForQualityIncreaseMs = */ 10_000,
+                    /* maxDurationForQualityDecreaseMs = */ 25_000,
+                    /* minDurationToRetainAfterDiscardMs = */ 25_000,
+                    /* bandwidthFraction = */ 0.70f,
+                )
+            ).apply {
+                setParameters(
+                    buildUponParameters()
+                        .setExceedVideoConstraintsIfNecessary(true)
+                        .setExceedRendererCapabilitiesIfNecessary(false)
+                )
+            }
 
             val renderersFactory = DefaultRenderersFactory(ctx)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
@@ -690,18 +792,22 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build()
 
-            // Let ExoPlayer own audio focus directly (avoids double-request focus loss pausing playback!)
+            // ExoPlayer owns audio focus directly + WAKE_MODE_NETWORK keeps Android TV Wi-Fi at full performance
             val player = ExoPlayer.Builder(ctx, renderersFactory)
+                .setTrackSelector(trackSelector)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
                 .setLivePlaybackSpeedControl(
                     DefaultLivePlaybackSpeedControl.Builder()
-                        .setFallbackMaxPlaybackSpeed(1.03f)
-                        .setFallbackMinPlaybackSpeed(0.97f)
+                        .setFallbackMaxPlaybackSpeed(1.01f)
+                        .setFallbackMinPlaybackSpeed(0.98f)
+                        .setMaxLiveOffsetErrorMsForUnitSpeed(2_000L)
+                        .setTargetLiveOffsetIncrementOnRebufferMs(3_000L)
                         .build()
                 )
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
 
             val mimeType = when (link.type) {
@@ -713,6 +819,15 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             val mediaItem = MediaItem.Builder()
                 .setUri(link.url.toUri())
                 .setMimeType(mimeType)
+                .setLiveConfiguration(
+                    MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(PREFERRED_LIVE_OFFSET)
+                        .setMinOffsetMs(10_000L)
+                        .setMaxOffsetMs(35_000L)
+                        .setMinPlaybackSpeed(0.98f)
+                        .setMaxPlaybackSpeed(1.01f)
+                        .build()
+                )
                 .build()
 
             player.addListener(playerListener)
@@ -721,16 +836,26 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             exoPlayer = player
 
             player.playWhenReady = !userPaused
-            player.setMediaItem(mediaItem)
+            if (link.type == ExtractorLinkType.M3U8) {
+                val hlsSource = HlsMediaSource.Factory(okHttpFactory)
+                    .setAllowChunklessPreparation(true)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                    .createMediaSource(mediaItem)
+                player.setMediaSource(hlsSource)
+            } else {
+                player.setMediaItem(mediaItem)
+            }
             player.prepare()
             if (!userPaused) {
                 player.play()
             }
             updatePlayPauseIcon()
+            scheduleBufferingWatchdog()
         } catch (t: Throwable) {
             logError(t)
-            if (currentLinkIndex + 1 < links.size) {
-                currentLinkIndex++
+            if (links.size > 1 && failedLinksTried + 1 < links.size) {
+                failedLinksTried++
+                currentLinkIndex = (currentLinkIndex + 1) % links.size
                 playLinkAt(currentLinkIndex)
             } else {
                 binding?.playerLoading?.isVisible = false
@@ -767,6 +892,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     }
 
     private fun releasePlayer() {
+        cancelBufferingWatchdog()
         exoPlayer?.let { player ->
             LiveHelper.unregisterPlayer(player)
             player.removeListener(playerListener)
@@ -813,6 +939,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         uiHandler.removeCallbacks(hideControlsRunnable)
         uiHandler.removeCallbacks(hideZapToastRunnable)
         uiHandler.removeCallbacks(pendingZapRunnable)
+        cancelBufferingWatchdog()
         loadLinksJob?.cancel()
         if (CommonActivity.keyEventListener === playerKeyListener) {
             CommonActivity.keyEventListener = null
