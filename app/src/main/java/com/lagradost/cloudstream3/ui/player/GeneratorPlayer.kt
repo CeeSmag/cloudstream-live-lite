@@ -45,6 +45,9 @@ import com.lagradost.cloudstream3.network.buildStreamingClient
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.home.LiveChannelAdapter
+import com.lagradost.cloudstream3.ui.home.LiveChannelEntry
+import com.lagradost.cloudstream3.ui.home.LiveGroupAdapter
+import com.lagradost.cloudstream3.ui.home.LiveGroupEntry
 import com.lagradost.cloudstream3.ui.player.live.LiveHelper
 import com.lagradost.cloudstream3.ui.player.live.PREFERRED_LIVE_OFFSET
 import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
@@ -93,6 +96,10 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private var exoPlayer: ExoPlayer? = null
     private var loadLinksJob: Job? = null
     private var overlayAdapter: LiveChannelAdapter? = null
+    private var overlayGroupAdapter: LiveGroupAdapter? = null
+    private var overlayGroups: List<LiveGroupEntry> = emptyList()
+    private var overlayGroupIndex: Int = -1
+    private var overlayChannels: List<LiveChannelEntry> = emptyList()
 
     private val links = mutableListOf<ExtractorLink>()
     private var currentLinkIndex = 0
@@ -104,6 +111,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private var userPaused = false
     private var loadGeneration = 0
     private var overlayHighlightIndex = 0
+    private var overlayGroupHighlightIndex = 0
+    private var consumeNextConfirmUp = false
     private val playerKeyListener: (Pair<KeyEvent?, Boolean>) -> Boolean = { (event, handled) ->
         handleKeyEvent(event, handled)
     }
@@ -337,6 +346,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 toggleControls()
             }
         }
+        binding.playerRoot.isFocusable = false
 
         binding.playerBackBtn.setOnClickListener {
             restorePhoneOrientation()
@@ -422,34 +432,168 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         binding.playerPrevChBtn.isVisible = hasMultiple
         binding.playerNextChBtn.isVisible = hasMultiple
 
-        binding.playerOverlayTitle.text = if (gen.listTitle.isNotBlank()) {
-            "CHANNELS · ${gen.listTitle}"
-        } else {
-            "CHANNELS"
+        overlayGroupAdapter = LiveGroupAdapter(isChipMode = false) { idx ->
+            selectOverlayGroup(idx)
+            if (overlayChannels.isNotEmpty()) {
+                setOverlayCategoriesVisible(false)
+            }
+        }
+        binding.playerOverlayGroupsRecycler.itemAnimator = null
+        binding.playerOverlayGroupsRecycler.adapter = overlayGroupAdapter
+
+        binding.playerOverlayCategoriesBtn.setOnClickListener {
+            setOverlayCategoriesVisible(!binding.playerOverlayCategoriesPane.isVisible)
         }
 
         overlayAdapter = LiveChannelAdapter(
             showFavouriteToggle = false,
             showGroupSubtitle = false,
             onChannelClick = { _, index ->
-                switchToChannelIndex(index, immediate = true)
-                setChannelOverlayVisible(false)
+                selectChannelFromOverlay(index)
             }
         )
         binding.playerOverlayRecycler.itemAnimator = null
         binding.playerOverlayRecycler.adapter = overlayAdapter
-        refreshOverlayList()
+        syncOverlayToCurrentChannel()
     }
 
-    private fun refreshOverlayList() {
+    private fun syncOverlayToCurrentChannel() {
         val gen = generator ?: return
-        val playingUrl = gen.currentEntry?.url
-        overlayAdapter?.submit(
-            channels = gen.playlist,
-            selected = gen.currentIndex,
-            playing = playingUrl,
-            favourites = emptySet(),
+        val b = binding ?: return
+        val guide = (homeViewModel.homeState.value as? HomeViewModel.HomeState.Ready)?.guide
+        overlayGroups = guide?.groups.orEmpty()
+
+        val matchedByTitle = overlayGroups.indexOfFirst { it.name == gen.listTitle }
+        val title: String
+        if (matchedByTitle >= 0) {
+            overlayGroupIndex = matchedByTitle
+            overlayChannels = overlayGroups[matchedByTitle].channels
+            title = overlayGroups[matchedByTitle].name
+        } else {
+            val playingUrl = gen.currentEntry?.url
+            overlayGroupIndex = overlayGroups.indexOfFirst { !it.isFavourites && it.channels.any { ch -> ch.url == playingUrl } }
+                .takeIf { it >= 0 }
+                ?: guide?.selectedGroupIndex?.takeIf { it in overlayGroups.indices }
+                ?: if (overlayGroups.isNotEmpty()) 0 else -1
+            overlayChannels = gen.playlist
+            title = gen.listTitle
+        }
+        overlayGroupHighlightIndex = overlayGroupIndex.coerceAtLeast(0)
+
+        val hasCategories = overlayGroups.isNotEmpty()
+        b.playerOverlayCategoriesBtn.isVisible = hasCategories
+        b.playerOverlayCategoriesBtn.rotation = 0f
+        b.playerOverlayHint.text = if (hasCategories) {
+            "← · Categories   ·   OK · Watch   ·   Back · Close"
+        } else {
+            "OK · Watch   ·   ← / Back · Close"
+        }
+        b.playerOverlayTitle.text = if (title.isNotBlank()) "CHANNELS · $title" else "CHANNELS"
+        refreshOverlayLists()
+    }
+
+    private fun refreshOverlayLists() {
+        val playingUrl = generator?.currentEntry?.url
+        val guideFavs = (homeViewModel.homeState.value as? HomeViewModel.HomeState.Ready)?.guide?.favouriteUrls.orEmpty()
+        val playingIdx = if (playingUrl != null) {
+            overlayChannels.indexOfFirst { it.url == playingUrl }
+        } else {
+            -1
+        }
+        overlayGroupAdapter?.submit(
+            groups = overlayGroups,
+            selected = overlayGroupIndex,
         )
+        overlayAdapter?.submit(
+            channels = overlayChannels,
+            selected = playingIdx,
+            playing = playingUrl,
+            favourites = guideFavs,
+        )
+        binding?.playerOverlayEmpty?.isVisible = overlayChannels.isEmpty()
+        binding?.playerOverlayRecycler?.isVisible = overlayChannels.isNotEmpty()
+    }
+
+    private fun findPlayingIndexInOverlay(): Int {
+        val playingUrl = generator?.currentEntry?.url
+        val idx = if (playingUrl != null) overlayChannels.indexOfFirst { it.url == playingUrl } else -1
+        return if (idx >= 0) idx else 0
+    }
+
+    private fun selectOverlayGroup(index: Int) {
+        val group = overlayGroups.getOrNull(index) ?: return
+        overlayGroupIndex = index
+        overlayGroupHighlightIndex = index
+        overlayChannels = group.channels
+        binding?.playerOverlayTitle?.text = "CHANNELS · ${group.name}"
+        refreshOverlayLists()
+        val targetChannelIdx = findPlayingIndexInOverlay()
+        overlayHighlightIndex = targetChannelIdx
+        if (overlayChannels.isNotEmpty()) {
+            binding?.playerOverlayRecycler?.scrollToPosition(targetChannelIdx)
+        }
+    }
+
+    private fun setOverlayCategoriesVisible(visible: Boolean) {
+        val b = binding ?: return
+        if (visible && overlayGroups.isEmpty()) return
+        b.playerOverlayCategoriesPane.isVisible = visible
+        b.playerOverlayCategoriesBtn.rotation = if (visible) 180f else 0f
+        if (visible) {
+            val targetGroup = overlayGroupIndex.coerceIn(0, overlayGroups.lastIndex)
+            overlayGroupHighlightIndex = targetGroup
+            overlayGroupAdapter?.submit(overlayGroups, overlayGroupIndex)
+            b.playerOverlayGroupsRecycler.scrollToPosition(targetGroup)
+            b.playerOverlayGroupsRecycler.post { focusOverlayGroupPosition(targetGroup) }
+        } else {
+            b.playerOverlayGroupsRecycler.clearFocus()
+            val targetChannel = findPlayingIndexInOverlay()
+            overlayHighlightIndex = targetChannel
+            if (overlayChannels.isNotEmpty()) {
+                b.playerOverlayRecycler.scrollToPosition(targetChannel)
+                b.playerOverlayRecycler.post { focusOverlayPosition(targetChannel) }
+            }
+        }
+    }
+
+    private fun selectChannelFromOverlay(index: Int) {
+        val gen = generator ?: return
+        val channel = overlayChannels.getOrNull(index) ?: return
+        if (overlayChannels != gen.playlist) {
+            val newTitle = overlayGroups.getOrNull(overlayGroupIndex)?.name ?: channel.groupName
+            gen.replacePlaylist(overlayChannels, newTitle, index)
+            val hasMultiple = gen.playlist.size > 1
+            binding?.playerPrevChBtn?.isVisible = hasMultiple
+            binding?.playerNextChBtn?.isVisible = hasMultiple
+            if (overlayGroupIndex in overlayGroups.indices) {
+                homeViewModel.selectGroup(overlayGroupIndex, initialChannelIndex = index)
+            }
+        }
+        switchToChannelIndex(index, immediate = true)
+        setChannelOverlayVisible(false)
+    }
+
+    private fun focusOverlayGroupPosition(pos: Int) {
+        val b = binding ?: return
+        val count = overlayGroupAdapter?.itemCount ?: 0
+        if (count == 0) return
+        val clamped = pos.coerceIn(0, count - 1)
+        overlayGroupHighlightIndex = clamped
+        val existing = b.playerOverlayGroupsRecycler.findViewHolderForAdapterPosition(clamped)
+        if (existing != null) {
+            if (existing.itemView.top < 0 || existing.itemView.bottom > b.playerOverlayGroupsRecycler.height) {
+                b.playerOverlayGroupsRecycler.scrollToPosition(clamped)
+            }
+            existing.itemView.requestFocus()
+            return
+        }
+        b.playerOverlayGroupsRecycler.scrollToPosition(clamped)
+        b.playerOverlayGroupsRecycler.post {
+            b.playerOverlayGroupsRecycler.findViewHolderForAdapterPosition(clamped)?.itemView?.requestFocus()
+                ?: b.playerOverlayGroupsRecycler.postDelayed({
+                    b.playerOverlayGroupsRecycler.findViewHolderForAdapterPosition(clamped)?.itemView?.requestFocus()
+                }, 60)
+        }
     }
 
     private fun focusOverlayPosition(pos: Int) {
@@ -477,17 +621,22 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     private fun setChannelOverlayVisible(visible: Boolean) {
         val b = binding ?: return
+        b.playerOverlayCategoriesPane.isVisible = false
+        b.playerOverlayCategoriesBtn.rotation = 0f
         b.playerChannelOverlay.isVisible = visible
         b.playerChannelsBtn.isSelected = visible
         uiHandler.removeCallbacks(hideControlsRunnable)
         b.playerControlsOverlay.isVisible = false
         if (visible) {
-            refreshOverlayList()
-            val targetIdx = generator?.currentIndex ?: 0
+            syncOverlayToCurrentChannel()
+            val targetIdx = findPlayingIndexInOverlay()
             overlayHighlightIndex = targetIdx
-            b.playerOverlayRecycler.scrollToPosition(targetIdx)
-            b.playerOverlayRecycler.post { focusOverlayPosition(targetIdx) }
+            if (overlayChannels.isNotEmpty()) {
+                b.playerOverlayRecycler.scrollToPosition(targetIdx)
+                b.playerOverlayRecycler.post { focusOverlayPosition(targetIdx) }
+            }
         } else {
+            b.playerOverlayGroupsRecycler.clearFocus()
             b.playerOverlayRecycler.clearFocus()
         }
     }
@@ -510,7 +659,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         hideStreamError()
         homeViewModel.setPlayingChannelUrl(entry.url)
         updateHeaderForCurrentChannel()
-        refreshOverlayList()
+        refreshOverlayLists()
         showZapToast("CH ${entry.number} · ${entry.name}")
 
         uiHandler.removeCallbacks(pendingZapRunnable)
@@ -536,7 +685,20 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     }
 
     private fun handleKeyEvent(event: KeyEvent?, alreadyHandled: Boolean): Boolean {
-        if (event == null || event.action != KeyEvent.ACTION_DOWN) return false
+        if (event == null) return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            if (consumeNextConfirmUp && (
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                )
+            ) {
+                consumeNextConfirmUp = false
+                return true
+            }
+            return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
         val b = binding ?: return false
         val channelOverlayOpen = b.playerChannelOverlay.isVisible
         val controlsVisible = b.playerControlsOverlay.isVisible
@@ -607,6 +769,23 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     return false // Let focused Retry / Next Channel / Channels button handle OK
                 }
                 if (channelOverlayOpen) {
+                    if (b.playerOverlayCategoriesPane.isVisible) {
+                        val focused = activity?.currentFocus
+                        val groupItem = focused?.let { b.playerOverlayGroupsRecycler.findContainingItemView(it) }
+                        val pos = if (groupItem != null) {
+                            b.playerOverlayGroupsRecycler.getChildAdapterPosition(groupItem)
+                        } else {
+                            overlayGroupHighlightIndex
+                        }
+                        if (pos in overlayGroups.indices) {
+                            selectOverlayGroup(pos)
+                            if (overlayChannels.isNotEmpty()) {
+                                setOverlayCategoriesVisible(false)
+                            }
+                        }
+                        consumeNextConfirmUp = true
+                        return true
+                    }
                     val focused = activity?.currentFocus
                     val itemView = focused?.let { b.playerOverlayRecycler.findContainingItemView(it) }
                     val pos = if (itemView != null) {
@@ -614,16 +793,16 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     } else {
                         overlayHighlightIndex
                     }
-                    if (pos >= 0) {
-                        switchToChannelIndex(pos, immediate = true)
-                        setChannelOverlayVisible(false)
-                        return true
+                    if (pos in overlayChannels.indices) {
+                        selectChannelFromOverlay(pos)
                     }
-                    return false
+                    consumeNextConfirmUp = true
+                    return true
                 }
                 if (!controlsVisible) {
                     // Classic Live TV / IPTV: OK opens the Channel List drawer
                     setChannelOverlayVisible(true)
+                    consumeNextConfirmUp = true
                     true
                 } else {
                     scheduleAutoHide()
@@ -653,6 +832,52 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
                 if (channelOverlayOpen) {
+                    if (b.playerOverlayCategoriesPane.isVisible) {
+                        val focused = activity?.currentFocus
+                        val groupItem = focused?.let { b.playerOverlayGroupsRecycler.findContainingItemView(it) }
+                        val pos = if (groupItem != null) {
+                            b.playerOverlayGroupsRecycler.getChildAdapterPosition(groupItem)
+                        } else {
+                            overlayGroupHighlightIndex
+                        }
+                        val count = overlayGroupAdapter?.itemCount ?: 0
+                        return when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (count > 0) {
+                                    val next = (pos + 1).coerceAtMost(count - 1)
+                                    selectOverlayGroup(next)
+                                    focusOverlayGroupPosition(next)
+                                }
+                                true
+                            }
+
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (count > 0) {
+                                    val next = (pos - 1).coerceAtLeast(0)
+                                    selectOverlayGroup(next)
+                                    focusOverlayGroupPosition(next)
+                                }
+                                true
+                            }
+
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (pos in overlayGroups.indices && pos != overlayGroupIndex) {
+                                    selectOverlayGroup(pos)
+                                }
+                                if (overlayChannels.isNotEmpty()) {
+                                    setOverlayCategoriesVisible(false)
+                                }
+                                true
+                            }
+
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                setChannelOverlayVisible(false)
+                                true
+                            }
+
+                            else -> true
+                        }
+                    }
                     val focused = activity?.currentFocus
                     val itemView = focused?.let { b.playerOverlayRecycler.findContainingItemView(it) }
                     val pos = if (itemView != null) {
@@ -673,7 +898,11 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                         }
 
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            setChannelOverlayVisible(false)
+                            if (overlayGroups.isNotEmpty()) {
+                                setOverlayCategoriesVisible(true)
+                            } else {
+                                setChannelOverlayVisible(false)
+                            }
                             true
                         }
 
@@ -1047,6 +1276,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             CommonActivity.keyEventListener = null
         }
         overlayAdapter = null
+        overlayGroupAdapter = null
         releasePlayer()
         restorePhoneOrientation()
         super.onDestroyView()

@@ -259,13 +259,14 @@ class HomeViewModel : ViewModel() {
         uiState.selectedChannel?.let { requestChannelDetails(it) } ?: _channelDetails.postValue(null)
     }
 
-    fun selectGroup(index: Int) {
+    fun selectGroup(index: Int, initialChannelIndex: Int = 0) {
         if (groups.isEmpty()) return
         val clamped = index.coerceIn(0, groups.lastIndex)
-        if (selectedGroupIndex == clamped && searchQuery.isEmpty()) return
+        val targetChannel = initialChannelIndex.coerceAtLeast(0)
+        if (selectedGroupIndex == clamped && searchQuery.isEmpty() && selectedChannelIndex == targetChannel) return
         selectedGroupIndex = clamped
         searchQuery = ""
-        selectedChannelIndex = 0
+        selectedChannelIndex = targetChannel
         emitReadyState()
     }
 

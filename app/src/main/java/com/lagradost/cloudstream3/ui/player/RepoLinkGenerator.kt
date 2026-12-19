@@ -23,9 +23,9 @@ data class LiveChannelItem(
 )
 
 class RepoLinkGenerator(
-    val playlist: List<LiveChannelEntry>,
+    var playlist: List<LiveChannelEntry>,
     startIndex: Int = 0,
-    val listTitle: String = "",
+    var listTitle: String = "",
     initialLoadResponse: LoadResponse? = null,
 ) {
     companion object {
@@ -55,6 +55,16 @@ class RepoLinkGenerator(
 
     val currentEntry: LiveChannelEntry?
         get() = playlist.getOrNull(currentIndex)
+
+    fun replacePlaylist(
+        newPlaylist: List<LiveChannelEntry>,
+        newTitle: String,
+        startIndex: Int,
+    ) {
+        playlist = newPlaylist
+        listTitle = newTitle
+        currentIndex = startIndex.coerceIn(0, (newPlaylist.size - 1).coerceAtLeast(0))
+    }
 
     suspend fun loadLinksForCurrent(
         clearCache: Boolean = false,

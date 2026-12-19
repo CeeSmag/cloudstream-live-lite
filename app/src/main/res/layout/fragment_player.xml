@@ -396,13 +396,12 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Translucent Matte Slide-Over Channel List (OK on live stream opens; LEFT/BACK closes back to stream) -->
+    <!-- Translucent Matte Slide-Over Channel & Categories Drawer (OK opens; LEFT opens Categories; BACK closes) -->
     <LinearLayout
         android:id="@+id/player_channel_overlay"
-        android:layout_width="320dp"
+        android:layout_width="wrap_content"
         android:layout_height="match_parent"
         android:layout_gravity="end"
-        android:background="@color/obsidian_overlay_bg"
         android:clickable="true"
         android:descendantFocusability="afterDescendants"
         android:focusable="false"
@@ -410,68 +409,196 @@
         android:visibility="gone"
         tools:visibility="gone">
 
-        <!-- Left Hairline Separator -->
-        <View
-            android:layout_width="1dp"
-            android:layout_height="match_parent"
-            android:background="@color/obsidian_border_hi" />
-
+        <!-- Expandable Categories Pane (opens when pressing LEFT inside the Channel List) -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/player_overlay_categories_pane"
+            android:layout_width="215dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:padding="14dp">
+            android:background="#E017191C"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="false"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="@color/obsidian_border_hi" />
 
             <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:padding="14dp">
 
                 <TextView
-                    android:id="@+id/player_overlay_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
+                    android:layout_width="match_parent"
+                    android:layout_height="30dp"
+                    android:layout_marginBottom="10dp"
+                    android:gravity="start|center_vertical"
                     android:letterSpacing="0.12"
-                    android:maxLines="1"
-                    android:text="CHANNELS"
+                    android:text="CATEGORIES"
+                    android:textAlignment="viewStart"
                     android:textAllCaps="true"
                     android:textColor="@color/obsidian_accent"
+                    android:textDirection="ltr"
                     android:textSize="11.5sp"
                     android:textStyle="bold" />
 
-                <ImageButton
-                    android:id="@+id/player_overlay_close_btn"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="Close"
-                    android:focusable="true"
-                    android:padding="6dp"
-                    android:src="@drawable/ic_baseline_close_24"
-                    app:tint="@color/obsidian_text_secondary" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/obsidian_divider" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/player_overlay_groups_recycler"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    android:descendantFocusability="afterDescendants"
+                    android:focusable="false"
+                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                    tools:listitem="@layout/item_live_group_row" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@color/obsidian_divider" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="OK / → · Channels   ·   ← · Close"
+                    android:textColor="@color/obsidian_muted"
+                    android:textSize="10.5sp" />
             </LinearLayout>
+        </LinearLayout>
 
+        <!-- Primary Channels List Pane -->
+        <LinearLayout
+            android:layout_width="320dp"
+            android:layout_height="match_parent"
+            android:background="@color/obsidian_overlay_bg"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="false"
+            android:orientation="horizontal">
+
+            <!-- Left Hairline Separator -->
             <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginBottom="10dp"
-                android:background="@color/obsidian_divider" />
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="@color/obsidian_border_hi" />
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/player_overlay_recycler"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:clipToPadding="false"
-                android:descendantFocusability="afterDescendants"
-                android:focusable="false"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                tools:listitem="@layout/item_live_channel_row" />
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/player_overlay_categories_btn"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Categories"
+                        android:focusable="false"
+                        android:padding="4dp"
+                        android:src="@drawable/ic_baseline_arrow_back_24"
+                        app:tint="@color/obsidian_accent" />
+
+                    <TextView
+                        android:id="@+id/player_overlay_title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="start|center_vertical"
+                        android:letterSpacing="0.08"
+                        android:maxLines="1"
+                        android:text="CHANNELS"
+                        android:textAlignment="viewStart"
+                        android:textAllCaps="true"
+                        android:textColor="@color/obsidian_accent"
+                        android:textDirection="ltr"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/player_overlay_close_btn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Close"
+                        android:focusable="false"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_baseline_close_24"
+                        app:tint="@color/obsidian_text_secondary" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/obsidian_divider" />
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/player_overlay_recycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:descendantFocusability="afterDescendants"
+                        android:focusable="false"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                        tools:listitem="@layout/item_live_channel_row" />
+
+                    <TextView
+                        android:id="@+id/player_overlay_empty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:gravity="center"
+                        android:padding="20dp"
+                        android:text="No channels in this category"
+                        android:textColor="@color/obsidian_text_secondary"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+                </FrameLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@color/obsidian_divider" />
+
+                <TextView
+                    android:id="@+id/player_overlay_hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="← · Categories   ·   OK · Watch   ·   Back · Close"
+                    android:textColor="@color/obsidian_muted"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
