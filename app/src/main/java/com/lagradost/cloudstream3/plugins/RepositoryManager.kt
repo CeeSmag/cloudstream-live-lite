@@ -217,9 +217,16 @@ object RepositoryManager {
         } else null
     }
 
-    suspend fun parseRepositoryDetailed(url: String): FetchResult<Repository> {
+    suspend fun parseRepositoryDetailed(
+        url: String,
+        forceRefresh: Boolean = false,
+    ): FetchResult<Repository> {
         return try {
-            val response = app.get(convertRawGitUrl(url), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            val response = if (forceRefresh) {
+                app.get(convertRawGitUrl(url), cacheTime = 0)
+            } else {
+                app.get(convertRawGitUrl(url), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            }
             if (!response.isSuccessful) {
                 return FetchResult(
                     null,
@@ -246,9 +253,16 @@ object RepositoryManager {
         return parseRepositoryDetailed(url).data
     }
 
-    private suspend fun parsePluginsDetailed(pluginUrls: String): FetchResult<List<SitePlugin>> {
+    private suspend fun parsePluginsDetailed(
+        pluginUrls: String,
+        forceRefresh: Boolean = false,
+    ): FetchResult<List<SitePlugin>> {
         return try {
-            val response = app.get(convertRawGitUrl(pluginUrls), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            val response = if (forceRefresh) {
+                app.get(convertRawGitUrl(pluginUrls), cacheTime = 0)
+            } else {
+                app.get(convertRawGitUrl(pluginUrls), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            }
             if (!response.isSuccessful) {
                 return FetchResult(null, "Plugin list returned HTTP ${response.code}")
             }
@@ -263,12 +277,15 @@ object RepositoryManager {
      * Gets all plugins from repositories and pairs them with the repository url,
      * preserving any network/SSL/DNS error message for the UI.
      */
-    suspend fun getRepoPluginsDetailed(repositoryData: RepositoryData): FetchResult<List<PluginWrapper>> {
-        val repoResult = parseRepositoryDetailed(repositoryData.url)
+    suspend fun getRepoPluginsDetailed(
+        repositoryData: RepositoryData,
+        forceRefresh: Boolean = false,
+    ): FetchResult<List<PluginWrapper>> {
+        val repoResult = parseRepositoryDetailed(repositoryData.url, forceRefresh = forceRefresh)
         val repo = repoResult.data ?: return FetchResult(null, repoResult.error)
         var firstError: String? = null
         val list = repo.pluginLists.amap { url ->
-            val res = parsePluginsDetailed(url)
+            val res = parsePluginsDetailed(url, forceRefresh = forceRefresh)
             if (res.error != null && firstError == null) {
                 firstError = res.error
             }
@@ -286,8 +303,11 @@ object RepositoryManager {
     /**
      * Gets all plugins from repositories and pairs them with the repository url
      */
-    suspend fun getRepoPlugins(repositoryData: RepositoryData): List<PluginWrapper>? {
-        return getRepoPluginsDetailed(repositoryData).data
+    suspend fun getRepoPlugins(
+        repositoryData: RepositoryData,
+        forceRefresh: Boolean = false,
+    ): List<PluginWrapper>? {
+        return getRepoPluginsDetailed(repositoryData, forceRefresh = forceRefresh).data
     }
 
     suspend fun downloadPluginToFile(

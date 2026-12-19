@@ -157,7 +157,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Check GitHub for newer cloudstreamTV releases"
+                    android:text="Check for cloudstreamTV &amp; extension updates"
                     android:textColor="@color/obsidian_text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>

@@ -31,6 +31,7 @@ import com.lagradost.cloudstream3.InternalAPI
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainAPI.Companion.settingsForProvider
 import com.lagradost.cloudstream3.MainActivity.Companion.afterPluginsLoadedEvent
+import com.lagradost.cloudstream3.MainActivity.Companion.reloadHomeEvent
 import com.lagradost.cloudstream3.MainActivity.Companion.lastError
 import com.lagradost.cloudstream3.PROVIDER_STATUS_DOWN
 import com.lagradost.cloudstream3.PROVIDER_STATUS_OK
@@ -265,43 +266,36 @@ object PluginManager {
      * DO NOT USE THIS IN A PLUGIN! It may case an infinite recursive loop lagging or crashing everyone's devices.
      * If you use it from a plugin, do not expect a stable jvmName, SO DO NOT USE IT!
      */
-    @Suppress("FunctionName")
-    @InternalAPI
-    @Throws
-    suspend fun ___DO_NOT_CALL_FROM_A_PLUGIN_updateAllOnlinePluginsAndLoadThem(activity: Activity) {
-        assertNonRecursiveCallstack()
-
-        // Load all plugins as fast as possible!
-        ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(activity)
-        afterPluginsLoadedEvent.invoke(false)
+    /**
+     * Checks all installed online extensions against their repositories, downloads and hot-reloads
+     * any newer version, and returns the list of updated plugin names.
+     */
+    suspend fun checkAndUpdateOnlinePlugins(
+        activity: Activity,
+        forceRefresh: Boolean = false,
+    ): List<String> {
+        val savedPlugins = getPluginsOnline()
+        if (savedPlugins.isEmpty()) return emptyList()
 
         val urls = (getKey<Array<RepositoryData>>(REPOSITORIES_KEY)
             ?: emptyArray()) + PREBUILT_REPOSITORIES
+        if (urls.isEmpty()) return emptyList()
 
         val onlinePlugins = urls.toList().amap {
-            getRepoPlugins(it) ?: emptyList()
+            getRepoPlugins(it, forceRefresh = forceRefresh) ?: emptyList()
         }.flatten().distinctBy { it.plugin.url }
 
-        // Iterates over all offline plugins, compares to remote repo and returns the plugins which are outdated
-        val outdatedPlugins = getPluginsOnline().map { savedData ->
+        val candidates = savedPlugins.map { savedData ->
             onlinePlugins
                 .filter { onlineData -> savedData.internalName == onlineData.plugin.internalName }
-                .map { onlineData ->
-                    OnlinePluginData(savedData, onlineData)
-                }.filter {
-                    it.validOnlineData(activity)
-                }
+                .map { onlineData -> OnlinePluginData(savedData, onlineData) }
+                .filter { it.validOnlineData(activity) }
         }.flatten().distinctBy { it.onlineData.plugin.url }
 
-        debugPrint {
-            "Outdated plugins: ${outdatedPlugins.filter { it.isOutdated }}"
-        }
+        val updatedPlugins = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-        val updatedPlugins = mutableListOf<String>()
-
-        outdatedPlugins.amap { pluginData ->
+        candidates.amap { pluginData ->
             if (pluginData.isDisabled) {
-                //updatedPlugins.add(activity.getString(R.string.single_plugin_disabled, pluginData.onlineData.second.name))
                 unloadPlugin(pluginData.savedData.filePath)
             } else if (pluginData.isOutdated) {
                 downloadPlugin(
@@ -312,26 +306,40 @@ object PluginManager {
                     File(pluginData.savedData.filePath),
                     true
                 ).let { success ->
-                    if (success)
+                    if (success) {
                         updatedPlugins.add(pluginData.onlineData.plugin.name)
+                    }
                 }
             }
         }
 
-        main {
-            val uitext = txt(R.string.plugins_updated, updatedPlugins.size)
-            createNotification(activity, uitext, updatedPlugins)
-            /*val navBadge = (activity as MainActivity).binding?.navRailView?.getOrCreateBadge(R.id.navigation_settings)
-            navBadge?.isVisible = true
-            navBadge?.number = 5*/
+        val result = synchronized(updatedPlugins) { updatedPlugins.toList() }
+        if (result.isNotEmpty()) {
+            loadedOnlinePlugins = true
+            afterPluginsLoadedEvent.invoke(false)
+            reloadHomeEvent.invoke(true)
+            main {
+                val uitext = txt(R.string.plugins_updated, result.size)
+                createNotification(activity, uitext, result)
+            }
         }
+        Log.i(TAG, "Plugin update check complete: ${result.size} updated")
+        return result
+    }
 
-        // ioSafe {
+    @Suppress("FunctionName")
+    @InternalAPI
+    @Throws
+    suspend fun ___DO_NOT_CALL_FROM_A_PLUGIN_updateAllOnlinePluginsAndLoadThem(activity: Activity) {
+        assertNonRecursiveCallstack()
+
+        // Load all plugins as fast as possible!
+        ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(activity)
+        afterPluginsLoadedEvent.invoke(false)
+
+        checkAndUpdateOnlinePlugins(activity, forceRefresh = false)
         loadedOnlinePlugins = true
         afterPluginsLoadedEvent.invoke(false)
-        // }
-
-        Log.i(TAG, "Plugin update done!")
     }
 
     /**

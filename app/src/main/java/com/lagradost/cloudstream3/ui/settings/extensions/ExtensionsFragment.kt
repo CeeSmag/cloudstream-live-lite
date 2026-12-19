@@ -91,11 +91,25 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
         binding.currentVersionText.text = versionLabel
 
         binding.checkUpdateButton.setOnClickListener {
+            val act = activity ?: return@setOnClickListener
             showToast(R.string.check_for_update, Toast.LENGTH_SHORT)
             ioSafe {
-                val found = activity?.runAutoUpdate() ?: false
-                if (!found) {
-                    showToast(R.string.no_update_found, Toast.LENGTH_SHORT)
+                val updatedPlugins = com.lagradost.cloudstream3.plugins.PluginManager
+                    .checkAndUpdateOnlinePlugins(act, forceRefresh = true)
+                if (updatedPlugins.isNotEmpty()) {
+                    extensionViewModel.loadStats()
+                    extensionViewModel.loadRepositories()
+                }
+                val appUpdateFound = act.runAutoUpdate()
+                if (!appUpdateFound) {
+                    val msg = if (updatedPlugins.isNotEmpty()) {
+                        "Updated ${updatedPlugins.joinToString(", ")} · App is up to date"
+                    } else {
+                        "App and extensions are up to date"
+                    }
+                    showToast(msg, Toast.LENGTH_SHORT)
+                } else if (updatedPlugins.isNotEmpty()) {
+                    showToast("Updated ${updatedPlugins.joinToString(", ")}", Toast.LENGTH_SHORT)
                 }
             }
         }

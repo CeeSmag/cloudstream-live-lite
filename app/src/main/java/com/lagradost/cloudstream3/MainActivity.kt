@@ -165,6 +165,11 @@ class MainActivity : AppCompatActivity() {
             ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(this@MainActivity)
             mainPluginsLoadedEvent.invoke(true)
             afterPluginsLoadedEvent.invoke(false)
+
+            val updated = PluginManager.checkAndUpdateOnlinePlugins(this@MainActivity, forceRefresh = false)
+            if (updated.isNotEmpty()) {
+                showToast("Updated ${updated.joinToString(", ")}", Toast.LENGTH_SHORT)
+            }
             runAutoUpdate()
         }
     }
@@ -247,7 +252,13 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         if (checkUpdateOnNextStart) {
             checkUpdateOnNextStart = false
-            ioSafe { runAutoUpdate() }
+            ioSafe {
+                val updated = PluginManager.checkAndUpdateOnlinePlugins(this@MainActivity, forceRefresh = false)
+                if (updated.isNotEmpty()) {
+                    showToast("Updated ${updated.joinToString(", ")}", Toast.LENGTH_SHORT)
+                }
+                runAutoUpdate()
+            }
         }
     }
 
