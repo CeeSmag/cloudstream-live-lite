@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.R
@@ -1168,8 +1169,10 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 )
             }
 
-            val renderersFactory = DefaultRenderersFactory(ctx)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            // Hardware decoders first; NextLib's FFmpeg decoders only take formats the TV cannot
+            // decode itself (e.g. MPEG-2 video, which many Android TVs lack).
+            val renderersFactory = NextRenderersFactory(ctx)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
 
             val audioAttributes = AudioAttributes.Builder()
