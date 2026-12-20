@@ -162,16 +162,34 @@ class MainActivity : AppCompatActivity() {
 
         ioSafe {
             RepositoryManager.ensureDefaultRepository()
+            PluginManager.clearOatFilesAfterAppUpdate(this@MainActivity)
             ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(this@MainActivity)
             mainPluginsLoadedEvent.invoke(true)
             afterPluginsLoadedEvent.invoke(false)
 
-            val updated = PluginManager.checkAndUpdateOnlinePlugins(this@MainActivity, forceRefresh = false)
-            if (updated.isNotEmpty()) {
-                showToast("Updated ${updated.joinToString(", ")}", Toast.LENGTH_SHORT)
-            }
+            runAutomaticExtensionUpdate()
             runAutoUpdate()
         }
+    }
+
+    /**
+     * Background extension update on app start/resume. Successes and failures both get a toast
+     * that says what happened; Settings → Update extensions retries it by hand.
+     */
+    private suspend fun runAutomaticExtensionUpdate() {
+        val report = PluginManager.checkAndUpdateOnlinePlugins(
+            this@MainActivity,
+            forceRefresh = true,
+            automatic = true
+        )
+        val message = when {
+            report.failed.isNotEmpty() ->
+                "${report.shortSummary()}\nRetry from Settings → Update extensions"
+
+            report.updated.isNotEmpty() -> report.shortSummary()
+            else -> null
+        }
+        message?.let { showToast(it, Toast.LENGTH_LONG) }
     }
 
     private fun setupNavigation() {
@@ -253,10 +271,7 @@ class MainActivity : AppCompatActivity() {
         if (checkUpdateOnNextStart) {
             checkUpdateOnNextStart = false
             ioSafe {
-                val updated = PluginManager.checkAndUpdateOnlinePlugins(this@MainActivity, forceRefresh = false)
-                if (updated.isNotEmpty()) {
-                    showToast("Updated ${updated.joinToString(", ")}", Toast.LENGTH_SHORT)
-                }
+                runAutomaticExtensionUpdate()
                 runAutoUpdate()
             }
         }

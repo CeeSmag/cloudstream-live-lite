@@ -3,7 +3,14 @@ package com.lagradost.cloudstream3.plugins
 import android.content.Context
 import androidx.annotation.WorkerThread
 import com.fasterxml.jackson.annotation.JsonProperty
+import android.util.Log
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.context
+import com.lagradost.cloudstream3.USER_AGENT
+import com.lagradost.cloudstream3.network.toJsDelivrMirrorUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.Request
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.R
@@ -102,6 +109,7 @@ data class PluginWrapper(
 
 
 object RepositoryManager {
+    private const val TAG = "RepositoryManager"
     const val ONLINE_PLUGINS_FOLDER = "Extensions"
     val DEFAULT_LIVE_REPO = RepositoryData(
         iconUrl = null,
@@ -310,46 +318,202 @@ object RepositoryManager {
         return getRepoPluginsDetailed(repositoryData, forceRefresh = forceRefresh).data
     }
 
+    /** Wrapper kept for older callers; see [downloadPluginToFileDetailed] for the failure reason. */
     suspend fun downloadPluginToFile(
         context: Context,
         pluginUrl: String,
         file: File,
         expectedFileHash: String?
-    ): File? {
-        return safeAsync {
-            val parentDir = file.parentFile ?: return@safeAsync null
-            parentDir.mkdirs()
+    ): File? = downloadPluginToFileDetailed(context, pluginUrl, file, expectedFileHash).data
 
-            // Prevent corrupting the plugin file if the operation fails
-            val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
+    /** One failed download attempt, kept so the final message can name the most useful reason. */
+    private data class DownloadAttemptError(val kind: Kind, val message: String) {
+        enum class Kind { NETWORK, HTTP, BLOCK_PAGE, INVALID_FILE, HASH_MISMATCH }
+    }
 
-            val body = app.get(convertRawGitUrl(pluginUrl)).okhttpResponse.body
+    /**
+     * Downloads an extension file, verifies it and only then moves it over [file], so a failed
+     * download never touches the version that is already installed.
+     *
+     * Sources are tried in order until one gives a verified file:
+     *  1. the listed URL, bypassing every HTTP cache (the client may still fall back to jsDelivr);
+     *  2. for raw.githubusercontent.com, the same URL with a cache-busting query;
+     *  3. the jsDelivr mirror directly, and once more after asking jsDelivr to purge its copy,
+     *     because jsDelivr keeps GitHub branch files for up to 12 hours after a push.
+     *
+     * On failure the error is a short, user-readable reason.
+     */
+    suspend fun downloadPluginToFileDetailed(
+        context: Context,
+        pluginUrl: String,
+        file: File,
+        expectedFileHash: String?
+    ): FetchResult<File> = withContext(Dispatchers.IO) {
+        val parentDir = file.parentFile
+            ?: return@withContext FetchResult(null, "Invalid extension path")
+        parentDir.mkdirs()
 
-            body.byteStream().use { body ->
-                tempFile.outputStream().use { fileSteam ->
-                    body.copyTo(fileSteam)
-                }
+        val errors = mutableListOf<DownloadAttemptError>()
+        val mirrorUrl = toJsDelivrMirrorUrl(pluginUrl)
+        val isRawGithub = pluginUrl.startsWith("https://raw.githubusercontent.com/", ignoreCase = true)
+
+        suspend fun attempt(url: String): File? {
+            val tempFile = try {
+                File.createTempFile(file.name, ".tmp", context.cacheDir)
+            } catch (t: Throwable) {
+                errors += DownloadAttemptError(
+                    DownloadAttemptError.Kind.INVALID_FILE,
+                    "Not enough storage to download the extension"
+                )
+                return null
             }
-
-            if (expectedFileHash != null) {
-                val downloadHash = sha256(tempFile)
-                if (expectedFileHash != downloadHash) {
-                    tempFile.delete()
-                    throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expectedFileHash', got: '$downloadHash'.")
-                }
-            }
-
-            // Move downloaded temp file into place safely on API 23+
-            if (file.exists()) {
-                file.delete()
-            }
-            if (!tempFile.renameTo(file)) {
-                tempFile.copyTo(file, overwrite = true)
+            val error = fetchVerified(url, tempFile, expectedFileHash)
+            if (error != null) {
+                Log.w(TAG, "Extension download from $url failed: ${error.message}")
+                errors += error
                 tempFile.delete()
+                return null
             }
-
-            file
+            return tempFile
         }
+
+        val sources = buildList {
+            add(pluginUrl)
+            if (isRawGithub) {
+                val separator = if (pluginUrl.contains('?')) '&' else '?'
+                add("$pluginUrl${separator}nocache=${System.currentTimeMillis()}")
+            }
+            if (mirrorUrl != null) add(mirrorUrl)
+        }
+
+        var verified: File? = null
+        for (source in sources) {
+            verified = attempt(source)
+            if (verified != null) break
+        }
+
+        // jsDelivr can hold a stale copy for hours: purge it and try once more.
+        if (verified == null && mirrorUrl != null &&
+            errors.any { it.kind == DownloadAttemptError.Kind.HASH_MISMATCH }
+        ) {
+            purgeJsDelivr(mirrorUrl)
+            verified = attempt(mirrorUrl)
+        }
+
+        if (verified == null) {
+            return@withContext FetchResult(null, summarizeDownloadErrors(errors))
+        }
+
+        try {
+            if (file.exists()) file.delete()
+            if (!verified.renameTo(file)) {
+                verified.copyTo(file, overwrite = true)
+                verified.delete()
+            }
+            FetchResult(file)
+        } catch (t: Throwable) {
+            verified.delete()
+            logError(t)
+            FetchResult(null, "Could not save the extension file: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /** Downloads [url] into [target] without any HTTP cache and checks it; returns null when the file is good. */
+    private fun fetchVerified(url: String, target: File, expectedFileHash: String?): DownloadAttemptError? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .build()
+        try {
+            app.baseClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return DownloadAttemptError(
+                        DownloadAttemptError.Kind.HTTP,
+                        describeHttpError(response.code)
+                    )
+                }
+                response.body.byteStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        } catch (t: Throwable) {
+            return DownloadAttemptError(DownloadAttemptError.Kind.NETWORK, describeNetworkError(t))
+        }
+
+        if (target.length() == 0L) {
+            return DownloadAttemptError(DownloadAttemptError.Kind.INVALID_FILE, "The server sent an empty file")
+        }
+
+        val head = ByteArray(16)
+        val read = target.inputStream().use { it.read(head) }
+        val headText = String(head, 0, maxOf(read, 0), Charsets.ISO_8859_1).trimStart().lowercase()
+        if (headText.startsWith("<")) {
+            return DownloadAttemptError(
+                DownloadAttemptError.Kind.BLOCK_PAGE,
+                "The network returned a web page instead of the extension (blocked by ISP, router or a captive portal?)"
+            )
+        }
+
+        if (expectedFileHash != null) {
+            val downloadHash = sha256(target)
+            if (!expectedFileHash.equals(downloadHash, ignoreCase = true)) {
+                return DownloadAttemptError(
+                    DownloadAttemptError.Kind.HASH_MISMATCH,
+                    "Downloaded file does not match the repository listing"
+                )
+            }
+        } else if (read < 2 || head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) {
+            return DownloadAttemptError(
+                DownloadAttemptError.Kind.INVALID_FILE,
+                "The downloaded file is not a valid extension"
+            )
+        }
+        return null
+    }
+
+    private fun purgeJsDelivr(mirrorUrl: String) {
+        val purgeUrl = mirrorUrl.replaceFirst("://cdn.jsdelivr.net/", "://purge.jsdelivr.net/")
+        if (purgeUrl == mirrorUrl) return
+        try {
+            val request = Request.Builder()
+                .url(purgeUrl)
+                .header("User-Agent", USER_AGENT)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .build()
+            app.baseClient.newCall(request).execute().use { response ->
+                Log.i(TAG, "jsDelivr purge for $mirrorUrl returned HTTP ${response.code}")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "jsDelivr purge failed: ${t.message}")
+        }
+    }
+
+    fun describeHttpError(code: Int): String = when (code) {
+        404 -> "File not found on the server (HTTP 404) — the repository may have moved it"
+        403, 451 -> "Download blocked (HTTP $code) — your ISP or network may be blocking GitHub"
+        429 -> "GitHub is rate-limiting this connection (HTTP 429) — wait a minute and retry"
+        in 500..599 -> "The server had a problem (HTTP $code) — try again later"
+        else -> "The server answered HTTP $code"
+    }
+
+    private fun summarizeDownloadErrors(errors: List<DownloadAttemptError>): String {
+        if (errors.isEmpty()) return "Download failed for an unknown reason"
+        // A mismatch only means we reached a server that still serves another version.
+        if (errors.any { it.kind == DownloadAttemptError.Kind.HASH_MISMATCH }) {
+            return "The server is still sending an older copy of this extension (file does not match the " +
+                    "repository listing). GitHub/jsDelivr caches usually clear within a few minutes — try again shortly."
+        }
+        val priority = listOf(
+            DownloadAttemptError.Kind.HTTP,
+            DownloadAttemptError.Kind.BLOCK_PAGE,
+            DownloadAttemptError.Kind.INVALID_FILE,
+            DownloadAttemptError.Kind.NETWORK,
+        )
+        for (kind in priority) {
+            errors.firstOrNull { it.kind == kind }?.let { return it.message }
+        }
+        return errors.first().message
     }
 
     fun getRepositories(): Array<RepositoryData> {

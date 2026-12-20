@@ -23,6 +23,7 @@ import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.APIHolder.removePluginMapping
 import com.lagradost.cloudstream3.AllLanguagesName
 import com.lagradost.cloudstream3.AutoDownloadMode
+import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
@@ -173,6 +174,29 @@ object PluginManager {
     }
 
 
+    /**
+     * Deletes the compiled code Android keeps for the extensions in [pluginFile]'s folder
+     * (`<folder>/oat`). It outlives the .cs3 when an extension is deleted or replaced, and a stale
+     * copy can stop a new version from loading; until now only "Clear data" removed it.
+     * Android rebuilds it on the next load.
+     */
+    fun deleteOatFilesFor(pluginFile: File) {
+        val oatDir = File(pluginFile.parentFile ?: return, "oat")
+        if (!oatDir.exists()) return
+        val success = safe { oatDir.deleteRecursively() } ?: false
+        Log.i(TAG, "Deleted oat directory: ${oatDir.absolutePath} Success=$success")
+    }
+
+    private const val OAT_CLEANED_FOR_VERSION_KEY = "PLUGIN_OAT_CLEANED_FOR_VERSION"
+
+    /** After the app itself is updated, drop every extension's compiled code once (as upstream does). */
+    fun clearOatFilesAfterAppUpdate(context: Context) {
+        val current = BuildConfig.VERSION_CODE
+        if (getKey<Int>(OAT_CLEANED_FOR_VERSION_KEY) == current) return
+        deleteAllOatFiles(context)
+        setKey(OAT_CLEANED_FOR_VERSION_KEY, current)
+    }
+
     fun getPluginsOnline(): Array<PluginData> {
         return getKey<Array<PluginData>>(PLUGINS_KEY) ?: emptyArray()
     }
@@ -273,58 +297,179 @@ object PluginManager {
     suspend fun checkAndUpdateOnlinePlugins(
         activity: Activity,
         forceRefresh: Boolean = false,
-    ): List<String> {
-        val savedPlugins = getPluginsOnline()
-        if (savedPlugins.isEmpty()) return emptyList()
-
-        val urls = (getKey<Array<RepositoryData>>(REPOSITORIES_KEY)
-            ?: emptyArray()) + PREBUILT_REPOSITORIES
-        if (urls.isEmpty()) return emptyList()
-
-        val onlinePlugins = urls.toList().amap {
-            getRepoPlugins(it, forceRefresh = forceRefresh) ?: emptyList()
-        }.flatten().distinctBy { it.plugin.url }
-
-        val candidates = savedPlugins.map { savedData ->
-            onlinePlugins
-                .filter { onlineData -> savedData.internalName == onlineData.plugin.internalName }
-                .map { onlineData -> OnlinePluginData(savedData, onlineData) }
-                .filter { it.validOnlineData(activity) }
-        }.flatten().distinctBy { it.onlineData.plugin.url }
-
-        val updatedPlugins = java.util.Collections.synchronizedList(mutableListOf<String>())
-
-        candidates.amap { pluginData ->
-            if (pluginData.isDisabled) {
-                unloadPlugin(pluginData.savedData.filePath)
-            } else if (pluginData.isOutdated) {
-                downloadPlugin(
-                    activity,
-                    pluginData.onlineData.plugin.url,
-                    pluginData.onlineData.plugin.fileHash,
-                    pluginData.savedData.internalName,
-                    File(pluginData.savedData.filePath),
-                    true
-                ).let { success ->
-                    if (success) {
-                        updatedPlugins.add(pluginData.onlineData.plugin.name)
-                    }
-                }
-            }
-        }
-
-        val result = synchronized(updatedPlugins) { updatedPlugins.toList() }
-        if (result.isNotEmpty()) {
+        automatic: Boolean = !forceRefresh,
+    ): PluginUpdateReport = updateLock.withLock {
+        val report = runUpdatePass(activity, forceRefresh)
+        saveUpdateStatus(report, automatic)
+        if (report.updated.isNotEmpty()) {
             loadedOnlinePlugins = true
             afterPluginsLoadedEvent.invoke(false)
             reloadHomeEvent.invoke(true)
             main {
-                val uitext = txt(R.string.plugins_updated, result.size)
-                createNotification(activity, uitext, result)
+                val uitext = txt(R.string.plugins_updated, report.updated.size)
+                createNotification(activity, uitext, report.updatedNames)
             }
         }
-        Log.i(TAG, "Plugin update check complete: ${result.size} updated")
-        return result
+        Log.i(
+            TAG,
+            "Plugin update check complete: ${report.updated.size} updated, ${report.failed.size} failed"
+        )
+        report
+    }
+
+    /** Serialises update passes and manual installs so two of them never write the same file. */
+    private val updateLock = Mutex()
+
+    private const val UPDATE_STATUS_KEY = "PLUGIN_UPDATE_LAST_STATUS"
+
+    fun getLastUpdateStatus(): PluginUpdateStatus? = getKey(UPDATE_STATUS_KEY)
+
+    private fun saveUpdateStatus(report: PluginUpdateReport, automatic: Boolean) {
+        safe {
+            setKey(
+                UPDATE_STATUS_KEY,
+                PluginUpdateStatus(report.checkedAt, report.shortSummary(), report.hasProblems, automatic)
+            )
+        }
+    }
+
+    private fun allRepositories(): List<RepositoryData> =
+        ((getKey<Array<RepositoryData>>(REPOSITORIES_KEY) ?: emptyArray()) + PREBUILT_REPOSITORIES)
+            .distinctBy { it.url }
+
+    /** Pairs each installed online extension with its repository listing. */
+    private suspend fun matchInstalledWithRepositories(
+        context: Context,
+        forceRefresh: Boolean,
+    ): Triple<List<OnlinePluginData>, List<Pair<String, String>>, List<String>> {
+        val savedPlugins = getPluginsOnline()
+        if (savedPlugins.isEmpty()) return Triple(emptyList(), emptyList(), emptyList())
+
+        val results = allRepositories().amap { repo ->
+            repo to RepositoryManager.getRepoPluginsDetailed(repo, forceRefresh = forceRefresh)
+        }
+        val repoErrors = results.mapNotNull { (repo, res) ->
+            res.error?.let { "${repo.name}: $it" }
+        }
+        val onlinePlugins = results.flatMap { it.second.data.orEmpty() }.distinctBy { it.plugin.url }
+
+        val matched = mutableListOf<OnlinePluginData>()
+        val notChecked = mutableListOf<Pair<String, String>>()
+        savedPlugins.forEach { savedData ->
+            val candidates = onlinePlugins
+                .filter { it.plugin.internalName == savedData.internalName }
+                .map { OnlinePluginData(savedData, it) }
+                .filter { it.validOnlineData(context) }
+            if (candidates.isEmpty()) {
+                val reason = if (repoErrors.isNotEmpty()) {
+                    "could not reach its repository (${repoErrors.first()})"
+                } else {
+                    "no longer listed in any added repository"
+                }
+                notChecked += savedData.internalName to reason
+            } else {
+                matched += candidates
+            }
+        }
+        return Triple(matched.distinctBy { it.onlineData.plugin.url }, notChecked, repoErrors)
+    }
+
+    /** Lists installed extensions with a newer version available, without downloading anything. */
+    suspend fun findAvailableUpdates(
+        context: Context,
+        forceRefresh: Boolean = false,
+    ): List<PluginUpdateEntry> {
+        val (matched, _, _) = matchInstalledWithRepositories(context, forceRefresh)
+        return matched.filter { it.isOutdated && !it.isDisabled }.map { it.toEntry() }
+    }
+
+    private fun OnlinePluginData.toEntry(
+        error: String? = null,
+        kept: Boolean = false
+    ) = PluginUpdateEntry(
+        name = onlineData.plugin.name,
+        internalName = savedData.internalName,
+        repositoryUrl = onlineData.repositoryData.url,
+        fromVersion = savedData.version.takeIf { it != PLUGIN_VERSION_NOT_SET },
+        toVersion = onlineData.plugin.version,
+        error = error,
+        keptPreviousVersion = kept,
+    )
+
+    private suspend fun runUpdatePass(activity: Activity, forceRefresh: Boolean): PluginUpdateReport {
+        val installedCount = getPluginsOnline().size
+        if (installedCount == 0) return PluginUpdateReport(installedCount = 0)
+
+        val (candidates, notChecked, repoErrors) = matchInstalledWithRepositories(activity, forceRefresh)
+
+        val updated = java.util.Collections.synchronizedList(mutableListOf<PluginUpdateEntry>())
+        val failed = java.util.Collections.synchronizedList(mutableListOf<PluginUpdateEntry>())
+        val upToDate = java.util.Collections.synchronizedList(mutableListOf<Pair<String, Int?>>())
+
+        candidates.amap { pluginData ->
+            when {
+                pluginData.isDisabled -> unloadPlugin(pluginData.savedData.filePath)
+                pluginData.isOutdated -> {
+                    val result = downloadPluginDetailedUnlocked(
+                        activity,
+                        pluginData.onlineData.plugin.url,
+                        pluginData.onlineData.plugin.fileHash,
+                        pluginData.savedData.internalName,
+                        File(pluginData.savedData.filePath),
+                        true
+                    )
+                    if (result.success) {
+                        updated += pluginData.toEntry()
+                    } else {
+                        failed += pluginData.toEntry(result.error, result.keptPreviousVersion)
+                    }
+                }
+
+                else -> upToDate += pluginData.onlineData.plugin.name to
+                        pluginData.savedData.version.takeIf { it != PLUGIN_VERSION_NOT_SET }
+            }
+        }
+
+        return PluginUpdateReport(
+            updated = synchronized(updated) { updated.toList() },
+            failed = synchronized(failed) { failed.toList() },
+            upToDate = synchronized(upToDate) { upToDate.toList() },
+            notChecked = notChecked,
+            repositoryErrors = repoErrors,
+            installedCount = installedCount,
+        )
+    }
+
+    /**
+     * Manually installs the newest listed version of one extension (update or reinstall).
+     * The repository listing is re-fetched first so the file hash is never stale.
+     */
+    suspend fun updatePluginNow(
+        activity: Activity,
+        internalName: String,
+        repository: RepositoryData,
+    ): PluginInstallResult = updateLock.withLock {
+        val listing = RepositoryManager.getRepoPluginsDetailed(repository, forceRefresh = true)
+        val online = listing.data?.firstOrNull { it.plugin.internalName == internalName }
+            ?: return@withLock PluginInstallResult(
+                false,
+                listing.error?.let { "Could not reach the repository: $it" }
+                    ?: "$internalName is no longer listed in ${repository.name}"
+            )
+        val result = downloadPluginDetailedUnlocked(
+            activity,
+            online.plugin.url,
+            online.plugin.fileHash,
+            internalName,
+            getPluginPath(activity, internalName, repository.url),
+            online.plugin.status != PROVIDER_STATUS_DOWN
+        )
+        if (result.success) {
+            loadedOnlinePlugins = true
+            afterPluginsLoadedEvent.invoke(false)
+            reloadHomeEvent.invoke(true)
+        }
+        result
     }
 
     @Suppress("FunctionName")
@@ -618,6 +763,9 @@ object PluginManager {
             loader.getResourceAsStream("manifest.json").use { stream ->
                 if (stream == null) {
                     Log.e(TAG, "Failed to load plugin  $fileName: No manifest found")
+                    lastLoadErrors[filePath] =
+                        "The file has no manifest — it is damaged or not a CloudStream extension"
+                    currentlyLoading = null
                     return false
                 }
                 InputStreamReader(stream).use { reader ->
@@ -677,10 +825,12 @@ object PluginManager {
                 pluginInstance.load()
             }
             Log.i(TAG, "Loaded plugin ${data.internalName} successfully")
+            lastLoadErrors.remove(filePath)
             currentlyLoading = null
             true
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to load $file: ${Log.getStackTraceString(e)}")
+            lastLoadErrors[filePath] = describeLoadError(e)
             showToast(
                 // context.getActivity(), // we are not always on the main thread
                 context.getString(R.string.plugin_load_fail).format(fileName),
@@ -772,11 +922,62 @@ object PluginManager {
         internalName: String,
         file: File,
         loadPlugin: Boolean,
-    ): Boolean {
+    ): Boolean = downloadPluginDetailed(activity, pluginUrl, pluginHash, internalName, file, loadPlugin).success
+
+    /** Like [downloadPlugin] but explains a failure; waits for any running update pass. */
+    suspend fun downloadPluginDetailed(
+        activity: Activity,
+        pluginUrl: String,
+        pluginHash: String?,
+        internalName: String,
+        repositoryUrl: String,
+        loadPlugin: Boolean
+    ): PluginInstallResult = updateLock.withLock {
+        downloadPluginDetailedUnlocked(
+            activity, pluginUrl, pluginHash, internalName,
+            getPluginPath(activity, internalName, repositoryUrl), loadPlugin
+        )
+    }
+
+    suspend fun downloadPluginDetailed(
+        activity: Activity,
+        pluginUrl: String,
+        pluginHash: String?,
+        internalName: String,
+        file: File,
+        loadPlugin: Boolean,
+    ): PluginInstallResult = updateLock.withLock {
+        downloadPluginDetailedUnlocked(activity, pluginUrl, pluginHash, internalName, file, loadPlugin)
+    }
+
+    /**
+     * Downloads, verifies and loads an extension. If a new version downloads but fails to start,
+     * the previously installed file is restored and loaded again, so an update can never leave
+     * the user without the extension.
+     */
+    private suspend fun downloadPluginDetailedUnlocked(
+        activity: Activity,
+        pluginUrl: String,
+        pluginHash: String?,
+        internalName: String,
+        file: File,
+        loadPlugin: Boolean,
+    ): PluginInstallResult {
+        var backup: File? = null
         try {
             Log.d(TAG, "Downloading plugin: $pluginUrl to ${file.absolutePath}")
+            val previousData = getPluginsOnline().firstOrNull { it.filePath == file.absolutePath }
+            if (file.exists()) {
+                backup = File(activity.cacheDir, "${file.name}.previous").also { target ->
+                    if (target.exists()) target.delete()
+                    file.copyTo(target, overwrite = true)
+                }
+            }
+
             // The plugin file needs to be salted with the repository url hash as to allow multiple repositories with the same internal plugin names
-            val newFile = downloadPluginToFile(activity, pluginUrl, file, pluginHash) ?: return false
+            val download = RepositoryManager.downloadPluginToFileDetailed(activity, pluginUrl, file, pluginHash)
+            val newFile = download.data
+                ?: return PluginInstallResult(false, download.error ?: "Download failed")
 
             val data = PluginData(
                 internalName,
@@ -786,24 +987,69 @@ object PluginManager {
                 PLUGIN_VERSION_NOT_SET
             )
 
-            return if (loadPlugin) {
-                unloadPlugin(file.absolutePath)
-                val loaded = loadPlugin(
-                    activity,
-                    newFile,
-                    data
-                )
-                if (!loaded) {
-                    newFile.delete()
-                }
-                loaded
-            } else {
+            if (!loadPlugin) {
                 setPluginData(data)
-                true
+                return PluginInstallResult(true)
             }
+
+            unloadPlugin(file.absolutePath)
+            // The file at this path just changed: compiled code left from the old one must go.
+            deleteOatFilesFor(newFile)
+            if (loadPlugin(activity, newFile, data)) {
+                return PluginInstallResult(true)
+            }
+
+            // One more try from a clean state, the same as "Clear data" but for this extension only.
+            Log.w(TAG, "Loading ${newFile.name} failed; clearing compiled code and retrying once")
+            unloadPlugin(newFile.absolutePath)
+            deleteOatFilesFor(newFile)
+            if (loadPlugin(activity, newFile, data)) {
+                return PluginInstallResult(true)
+            }
+
+            val reason = lastLoadErrors[newFile.absolutePath] ?: "The extension could not be started"
+            newFile.delete()
+            val restored = backup?.let { previous ->
+                try {
+                    previous.copyTo(file, overwrite = true)
+                    deleteOatFilesFor(file)
+                    loadPlugin(activity, file, previousData ?: data)
+                } catch (t: Throwable) {
+                    logError(t)
+                    false
+                }
+            } ?: false
+            if (!restored && previousData != null) {
+                // Nothing usable is left on disk; drop the stale entry so the UI shows "not installed".
+                deletePluginData(previousData)
+            }
+            return PluginInstallResult(
+                false,
+                "Downloaded, but it failed to start: $reason",
+                keptPreviousVersion = restored
+            )
         } catch (e: Exception) {
             logError(e)
-            return false
+            return PluginInstallResult(false, e.localizedMessage ?: e.javaClass.simpleName)
+        } finally {
+            backup?.delete()
+        }
+    }
+
+    private val lastLoadErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun describeLoadError(e: Throwable): String {
+        val root = generateSequence(e) { it.cause }.take(8).last()
+        val detail = (root.message ?: e.message)?.take(140)?.let { ": $it" } ?: ""
+        return when (root) {
+            is NoSuchMethodError, is NoSuchFieldError, is NoClassDefFoundError,
+            is AbstractMethodError, is IncompatibleClassChangeError ->
+                "this version needs a newer CloudStream than this app provides (${root.javaClass.simpleName}$detail)"
+
+            is ClassNotFoundException -> "its main class is missing from the file$detail"
+            is SecurityException -> "Android refused to load the file$detail"
+            is OutOfMemoryError -> "the TV ran out of memory while loading it"
+            else -> "${root.javaClass.simpleName}$detail"
         }
     }
 
@@ -812,12 +1058,12 @@ object PluginManager {
             (getPluginsLocal() + getPluginsOnline()).filter { it.filePath == file.absolutePath }
 
         return try {
-            if (File(file.absolutePath).delete()) {
-                unloadPlugin(file.absolutePath)
-                list.forEach { deletePluginData(it) }
-                return true
-            }
-            false
+            val removed = File(file.absolutePath).delete() || !file.exists()
+            if (!removed) return false
+            unloadPlugin(file.absolutePath)
+            deleteOatFilesFor(file)
+            list.forEach { deletePluginData(it) }
+            true
         } catch (e: Exception) {
             false
         }

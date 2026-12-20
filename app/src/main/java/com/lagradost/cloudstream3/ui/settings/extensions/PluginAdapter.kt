@@ -14,6 +14,8 @@ import com.lagradost.cloudstream3.PROVIDER_STATUS_DOWN
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.databinding.RepositoryItemBinding
+import com.lagradost.cloudstream3.plugins.PLUGIN_VERSION_ALWAYS_UPDATE
+import com.lagradost.cloudstream3.plugins.PLUGIN_VERSION_NOT_SET
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.plugins.PluginWrapper
 import com.lagradost.cloudstream3.ui.BaseDiffCallback
@@ -37,7 +39,19 @@ import kotlin.math.pow
 data class PluginViewData(
     val pluginWrapper: PluginWrapper,
     val isDownloaded: Boolean,
-)
+    /** Version of the installed file, when installed from a repository. */
+    val installedVersion: Int? = null,
+    /** The repository listing for this extension, used to update or reinstall it. */
+    val onlineWrapper: PluginWrapper? = null,
+) {
+    val updateAvailable: Boolean
+        get() {
+            val online = onlineWrapper?.plugin ?: return false
+            val installed = installedVersion ?: return false
+            if (!isDownloaded || installed == PLUGIN_VERSION_NOT_SET) return false
+            return online.version > installed || online.version == PLUGIN_VERSION_ALWAYS_UPDATE
+        }
+}
 
 class RepositoryViewHolderState(view: ViewBinding) : ViewHolderState<Any>(view) {
     // Store how many times this has called recycled, this is used to correctly sync text in jobs
@@ -45,7 +59,12 @@ class RepositoryViewHolderState(view: ViewBinding) : ViewHolderState<Any>(view) 
 }
 
 class PluginAdapter(
-    val showRepositoryNames: Boolean = false, val iconClickCallback: (PluginWrapper) -> Unit,
+    val showRepositoryNames: Boolean = false,
+    val iconClickCallback: (PluginWrapper) -> Unit,
+    /** Installs the newer version; the action button turns into "Update" when one exists. */
+    val updateClickCallback: ((PluginViewData) -> Unit)? = null,
+    /** TV: OK on an installed extension opens a menu (update / reinstall / delete) instead of deleting it. */
+    val manageClickCallback: ((PluginViewData) -> Unit)? = null,
 ) : NoStateAdapter<PluginViewData>(diffCallback = BaseDiffCallback(itemSame = { a, b ->
     a.pluginWrapper.plugin.internalName == b.pluginWrapper.plugin.internalName && a.pluginWrapper.repositoryData.url == b.pluginWrapper.repositoryData.url
 })) {
@@ -90,25 +109,44 @@ class PluginAdapter(
             binding.repositoryNameText.text = ""
         }
 
-        val drawableInt = if (item.isDownloaded)
-            R.drawable.ic_baseline_delete_outline_24
-        else R.drawable.netflix_download
+        val showUpdate = item.updateAvailable && updateClickCallback != null
+        val drawableInt = when {
+            showUpdate -> R.drawable.ic_baseline_system_update_24
+            item.isDownloaded -> R.drawable.ic_baseline_delete_outline_24
+            else -> R.drawable.netflix_download
+        }
 
         binding.nsfwMarker.isVisible = metadata.tvTypes?.contains(TvType.NSFW.name) ?: false
         binding.actionButton.setImageResource(drawableInt)
         binding.actionButton.setColorFilter(
             androidx.core.content.ContextCompat.getColor(
                 itemView.context,
-                if (item.isDownloaded) R.color.obsidian_text_secondary else R.color.obsidian_accent
+                if (item.isDownloaded && !showUpdate) R.color.obsidian_text_secondary else R.color.obsidian_accent
             )
+        )
+        binding.actionButton.contentDescription = itemView.context.getString(
+            when {
+                showUpdate -> R.string.update
+                item.isDownloaded -> R.string.delete
+                else -> R.string.download
+            }
         )
 
         binding.actionButton.setOnClickListener {
-            iconClickCallback.invoke(item.pluginWrapper)
+            if (showUpdate) {
+                updateClickCallback?.invoke(item)
+            } else {
+                iconClickCallback.invoke(item.pluginWrapper)
+            }
         }
         itemView.setOnClickListener {
             if (isLayout(TV) || isLocal) {
-                iconClickCallback.invoke(item.pluginWrapper)
+                val manage = manageClickCallback
+                if (item.isDownloaded && manage != null) {
+                    manage.invoke(item)
+                } else {
+                    iconClickCallback.invoke(item.pluginWrapper)
+                }
                 return@setOnClickListener
             }
 
@@ -169,7 +207,11 @@ class PluginAdapter(
         }
 
         binding.extVersion.isVisible = true
-        binding.extVersion.text = "v${metadata.version}"
+        val onlineVersion = item.onlineWrapper?.plugin?.version
+        binding.extVersion.text = when {
+            item.updateAvailable -> "v${item.installedVersion} → v$onlineVersion · update available"
+            else -> "v${metadata.version}"
+        }
 
         if (metadata.language.isNullOrBlank()) {
             binding.langIcon.isVisible = false

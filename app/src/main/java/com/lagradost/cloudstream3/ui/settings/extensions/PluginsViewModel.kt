@@ -25,6 +25,7 @@ import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.Coroutines.main
 import com.lagradost.cloudstream3.utils.Coroutines.runOnMainThread
 import com.lagradost.cloudstream3.utils.Levenshtein
+import kotlinx.coroutines.Job
 import java.io.File
 
 /**
@@ -67,7 +68,10 @@ class PluginsViewModel : ViewModel() {
     private var currentQuery: String? = null
 
     companion object {
-        private val repositoryCache: MutableMap<String, List<PluginWrapper>> = mutableMapOf()
+        /** Repository listings by URL with the time they were fetched; entries expire so new versions show up. */
+        private val repositoryCache: MutableMap<String, Pair<Long, List<PluginWrapper>>> =
+            java.util.concurrent.ConcurrentHashMap()
+        private const val REPOSITORY_CACHE_MS = 10 * 60 * 1000L
         const val TAG = "PLG"
 
         private fun isDownloaded(
@@ -83,16 +87,19 @@ class PluginsViewModel : ViewModel() {
             canUseCache: Boolean = true
         ): RepositoryManager.FetchResult<List<PluginWrapper>> {
             Log.i(TAG, "getPlugins = $repository")
-            if (canUseCache && repositoryCache.containsKey(repository.url)) {
-                repositoryCache[repository.url]?.let { cached ->
-                    if (cached.isNotEmpty()) {
+            if (canUseCache) {
+                repositoryCache[repository.url]?.let { (fetchedAt, cached) ->
+                    val fresh = System.currentTimeMillis() - fetchedAt < REPOSITORY_CACHE_MS
+                    if (fresh && cached.isNotEmpty()) {
                         return RepositoryManager.FetchResult(cached, null)
                     }
                 }
             }
 
-            val result = RepositoryManager.getRepoPluginsDetailed(repository)
-            result.data?.takeIf { it.isNotEmpty() }?.let { repositoryCache[repository.url] = it }
+            val result = RepositoryManager.getRepoPluginsDetailed(repository, forceRefresh = !canUseCache)
+            result.data?.takeIf { it.isNotEmpty() }?.let {
+                repositoryCache[repository.url] = System.currentTimeMillis() to it
+            }
             return result
         }
 
@@ -106,7 +113,7 @@ class PluginsViewModel : ViewModel() {
         /**
          * @param viewModel optional, updates the plugins livedata for that viewModel if included
          * */
-        fun downloadAll(activity: Activity?, repository: RepositoryData, viewModel: PluginsViewModel?) =
+        fun downloadAll(activity: Activity?, repository: RepositoryData, viewModel: PluginsViewModel?): Job =
             ioSafe {
                 if (activity == null) return@ioSafe
                 val plugins = getPlugins(repository)
@@ -141,7 +148,7 @@ class PluginsViewModel : ViewModel() {
                         )
                     }
                 }.amap { (_, repo, metadata) ->
-                    PluginManager.downloadPlugin(
+                    metadata.name to PluginManager.downloadPluginDetailed(
                         activity,
                         metadata.url,
                         metadata.fileHash,
@@ -149,7 +156,19 @@ class PluginsViewModel : ViewModel() {
                         repo.url,
                         metadata.status != PROVIDER_STATUS_DOWN
                     )
-                }.main { list ->
+                }.main { results ->
+                    val list = results.map { it.second.success }
+                    val failures = results.filter { !it.second.success }
+                    if (failures.isNotEmpty()) {
+                        PluginUpdateFeedback.showFailure(
+                            activity,
+                            if (failures.size == 1) "Could not install ${failures.first().first}"
+                            else "Could not install ${failures.size} extensions",
+                            failures.joinToString("\n\n") { (name, result) ->
+                                "✗ $name:\n   ${result.error ?: "unknown error"}"
+                            }
+                        ) { downloadAll(activity, repository, viewModel) }
+                    }
                     if (list.any { it }) {
                         showToast(
                             txt(
@@ -161,8 +180,6 @@ class PluginsViewModel : ViewModel() {
                         )
                         viewModel?.updatePluginListPrivate(activity, listOf(repository))
                         MainActivity.afterPluginsLoadedEvent.invoke(true)
-                    } else if (list.isNotEmpty()) {
-                        showToast(R.string.download_failed, Toast.LENGTH_SHORT)
                     }
                 }
             }
@@ -177,7 +194,7 @@ class PluginsViewModel : ViewModel() {
         repositoryUrls: List<RepositoryData>,
         pluginWrapper: PluginWrapper,
         isLocal: Boolean
-    ) = ioSafe {
+    ): Job = ioSafe {
         Log.i(TAG, "handlePluginAction = ${repositoryUrls}, $pluginWrapper, $isLocal")
 
         if (activity == null) return@ioSafe
@@ -189,35 +206,114 @@ class PluginsViewModel : ViewModel() {
             pluginWrapper.repositoryData.url
         )
 
-        val (success, message) = if (file.exists()) {
-            PluginManager.deletePlugin(file) to R.string.plugin_deleted
+        val success = if (file.exists()) {
+            val deleted = PluginManager.deletePlugin(file)
+            if (deleted) {
+                showToast(R.string.plugin_deleted, Toast.LENGTH_SHORT)
+            } else {
+                PluginUpdateFeedback.showFailure(
+                    activity,
+                    "Could not delete ${metadata.name}",
+                    "The extension file could not be removed. Restart the app and try again."
+                )
+            }
+            deleted
         } else {
             val isEnabled = pluginWrapper.plugin.status != PROVIDER_STATUS_DOWN
-            val message = if (isEnabled) R.string.plugin_loaded else R.string.plugin_downloaded
-            PluginManager.downloadPlugin(
+            showToast("Installing ${metadata.name} v${metadata.version}…", Toast.LENGTH_SHORT)
+            val result = PluginManager.downloadPluginDetailed(
                 activity,
                 metadata.url,
                 metadata.fileHash,
                 metadata.internalName,
                 repositoryData.url,
                 isEnabled
-            ) to message
-        }
-
-        runOnMainThread {
-            if (success)
-                showToast(message, Toast.LENGTH_SHORT)
-            else
-                showToast(R.string.error, Toast.LENGTH_SHORT)
+            )
+            if (result.success) {
+                showToast(
+                    if (isEnabled) "${metadata.name} v${metadata.version} installed"
+                    else activity.getString(R.string.plugin_downloaded),
+                    Toast.LENGTH_SHORT
+                )
+            } else {
+                PluginUpdateFeedback.showFailure(
+                    activity,
+                    "Could not install ${metadata.name} v${metadata.version}",
+                    result.error ?: "Unknown error"
+                ) { handlePluginAction(activity, repositoryUrls, pluginWrapper, isLocal) }
+            }
+            result.success
         }
 
         if (success) {
             MainActivity.afterPluginsLoadedEvent.invoke(true)
-            if (isLocal)
-                updatePluginListLocal()
-            else
-                updatePluginListPrivate(activity, repositoryUrls)
+            refreshAfterChange(activity, repositoryUrls, isLocal)
         }
+    }
+
+    private suspend fun refreshAfterChange(
+        context: Context,
+        repositoryUrls: List<RepositoryData>,
+        isLocal: Boolean,
+    ) {
+        if (isLocal) {
+            updatePluginListLocalPrivate(context)
+        } else {
+            updatePluginListPrivate(context, repositoryUrls, forceRefresh = true)
+        }
+    }
+
+    /**
+     * Manual update (or reinstall) of one installed extension. The repository is re-read first so
+     * the newest file is fetched; on failure a dialog explains why and offers Retry.
+     */
+    fun updatePlugin(
+        activity: Activity?,
+        repositoryUrls: List<RepositoryData>,
+        item: PluginViewData,
+        isLocal: Boolean,
+        reinstall: Boolean = false,
+    ): Job = ioSafe {
+        if (activity == null) return@ioSafe
+        val online = item.onlineWrapper ?: item.pluginWrapper.takeIf { !isLocal }
+        if (online == null) {
+            PluginUpdateFeedback.showFailure(
+                activity,
+                "Cannot update ${item.pluginWrapper.plugin.name}",
+                "This extension is not listed in any added repository, so there is nothing to download. " +
+                        "Add its repository in Settings → Extensions first."
+            )
+            return@ioSafe
+        }
+        val name = online.plugin.name
+        val target = "v${online.plugin.version}"
+        val verb = if (reinstall) "Reinstalling" else "Updating"
+        showToast("$verb $name to $target…", Toast.LENGTH_SHORT)
+
+        val result = PluginManager.updatePluginNow(
+            activity,
+            online.plugin.internalName,
+            online.repositoryData
+        )
+        if (result.success) {
+            val loadedVersion = PluginManager.getPluginsOnline().firstOrNull {
+                it.filePath == getPluginPath(activity, online.plugin.internalName, online.repositoryData.url).absolutePath
+            }?.version?.takeIf { it >= 0 }?.let { "v$it" } ?: target
+            showToast(
+                if (reinstall) "$name $loadedVersion reinstalled" else "$name updated to $loadedVersion",
+                Toast.LENGTH_LONG
+            )
+        } else {
+            val kept = item.installedVersion?.takeIf { it >= 0 }?.let {
+                "\n\nThe installed v$it is still in use."
+            } ?: ""
+            PluginUpdateFeedback.showFailure(
+                activity,
+                "${if (reinstall) "Reinstall" else "Update"} of $name failed",
+                (result.error ?: "Unknown error") + kept
+            ) { updatePlugin(activity, repositoryUrls, item, isLocal, reinstall) }
+        }
+        refreshAfterChange(activity, repositoryUrls, isLocal)
     }
 
     private suspend fun updatePluginListPrivate(
@@ -232,6 +328,7 @@ class PluginsViewModel : ViewModel() {
             .getStringSet(context.getString(R.string.prefer_media_type_key), emptySet())
             ?.contains(TvType.NSFW.ordinal.toString()) == true
 
+        val installedByPath = PluginManager.getPluginsOnline().associateBy { it.filePath }
         var firstError: String? = null
         val plugins = repositories.flatMap { repositoryUrl ->
             if (forceRefresh) {
@@ -248,7 +345,14 @@ class PluginsViewModel : ViewModel() {
             // Show all non-nsfw plugins or all if nsfw is enabled
             it.plugin.tvTypes?.contains(TvType.NSFW.name) != true || isAdult
         }.map { plugin ->
-            PluginViewData(plugin, isDownloaded(context, plugin.plugin.internalName, plugin.repositoryData.url))
+            val path = getPluginPath(context, plugin.plugin.internalName, plugin.repositoryData.url)
+            val installed = installedByPath[path.absolutePath]
+            PluginViewData(
+                plugin,
+                path.exists(),
+                installedVersion = installed?.version,
+                onlineWrapper = plugin,
+            )
         }
 
         this.plugins = list
@@ -340,13 +444,34 @@ class PluginsViewModel : ViewModel() {
     /**
      * Update the list but only with the local data. Used for file management.
      * */
-    fun updatePluginListLocal() = viewModelScope.launchSafe {
+    fun updatePluginListLocal(context: Context? = null) = viewModelScope.launchSafe {
+        updatePluginListLocalPrivate(context)
+    }
+
+    private suspend fun updatePluginListLocalPrivate(context: Context?) {
         Log.i(TAG, "updatePluginList = local")
+
+        // Match each installed online extension with its repository listing, so the
+        // Installed screen can offer "Update" too.
+        val onlineByPath = mutableMapOf<String, PluginWrapper>()
+        if (context != null) {
+            val repos = (RepositoryManager.getRepositories() + RepositoryManager.PREBUILT_REPOSITORIES)
+                .distinctBy { it.url }
+            repos.toList().amap { repo -> getPlugins(repo) }.flatten().forEach { wrapper ->
+                val path = getPluginPath(context, wrapper.plugin.internalName, wrapper.repositoryData.url)
+                onlineByPath.putIfAbsent(path.absolutePath, wrapper)
+            }
+        }
 
         val downloadedPlugins = (PluginManager.getPluginsOnline() + PluginManager.getPluginsLocal())
             .distinctBy { it.filePath }
             .map {
-                PluginViewData(PluginWrapper.getLocalPluginWrapper(it.toSitePlugin()), true)
+                PluginViewData(
+                    PluginWrapper.getLocalPluginWrapper(it.toSitePlugin()),
+                    true,
+                    installedVersion = it.version,
+                    onlineWrapper = onlineByPath[it.filePath],
+                )
             }
 
         plugins = downloadedPlugins

@@ -2,6 +2,7 @@ package com.lagradost.cloudstream3.ui.settings.extensions
 
 import android.os.Bundle
 import android.view.View
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.lifecycle.ViewModelProvider
 import com.lagradost.cloudstream3.AllLanguagesName
@@ -17,6 +18,7 @@ import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.ui.settings.SettingsFragment.setSystemBarsPadding
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiProviderLangSettings
+import com.lagradost.cloudstream3.utils.AppContextUtils.setDefaultFocus
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import com.lagradost.cloudstream3.utils.UIHelper.toPx
@@ -71,9 +73,9 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
         val wide = isWideScreen()
         binding.pluginsTitle.text = repositoryData.name
         binding.pluginsSubtitle.text = if (isLocal) {
-            "Installed extensions · Select an extension to remove"
+            "Installed extensions · Select an extension to update, reinstall or remove"
         } else {
-            "Select an extension to install or remove"
+            "Select an extension to install, update or remove"
         }
 
         binding.pluginsBackBtn.setOnClickListener {
@@ -99,9 +101,17 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
                 nextLeft = FOCUS_SELF,
             )
             setRecycledViewPool(PluginAdapter.sharedPool)
-            adapter = PluginAdapter {
-                pluginViewModel.handlePluginAction(activity, listOf(repositoryData), it, isLocal)
-            }
+            adapter = PluginAdapter(
+                iconClickCallback = {
+                    pluginViewModel.handlePluginAction(activity, listOf(repositoryData), it, isLocal)
+                },
+                updateClickCallback = { item ->
+                    pluginViewModel.updatePlugin(activity, listOf(repositoryData), item, isLocal)
+                },
+                manageClickCallback = { item ->
+                    showManageDialog(item, repositoryData, isLocal)
+                },
+            )
         }
 
         binding.pluginsRetryBtn.setOnClickListener {
@@ -145,10 +155,60 @@ class PluginsFragment : BaseFragment<FragmentPluginsBinding>(
         }
 
         if (isLocal) {
-            pluginViewModel.updatePluginListLocal()
+            pluginViewModel.updatePluginListLocal(context)
         } else {
             pluginViewModel.updatePluginList(context, listOf(repositoryData))
         }
+    }
+
+    /**
+     * Actions for an installed extension. On TV, OK used to delete it straight away; this menu
+     * puts Update and Reinstall first and asks before deleting.
+     */
+    private fun showManageDialog(item: PluginViewData, repositoryData: RepositoryData, isLocal: Boolean) {
+        val ctx = context ?: return
+        val name = item.pluginWrapper.plugin.name.removeSuffix("Provider")
+        val installed = item.installedVersion?.takeIf { it >= 0 }?.let { "v$it" }
+        val online = item.onlineWrapper?.plugin?.version?.let { "v$it" }
+
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        if (item.updateAvailable) {
+            labels += "Update to $online"
+            actions += { pluginViewModel.updatePlugin(activity, listOf(repositoryData), item, isLocal) }
+        }
+        if (item.onlineWrapper != null || !isLocal) {
+            labels += "Reinstall ${online ?: ""}".trim()
+            actions += {
+                pluginViewModel.updatePlugin(activity, listOf(repositoryData), item, isLocal, reinstall = true)
+            }
+        }
+        labels += "Delete"
+        actions += { confirmDelete(item, repositoryData, isLocal, name) }
+
+        val title = buildString {
+            append(name)
+            if (installed != null) append(" · installed $installed")
+            if (item.updateAvailable && online != null) append(" · $online available")
+        }
+        AlertDialog.Builder(ctx, R.style.AlertDialogCustom)
+            .setTitle(title)
+            .setItems(labels.toTypedArray()) { _, which -> actions.getOrNull(which)?.invoke() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmDelete(item: PluginViewData, repositoryData: RepositoryData, isLocal: Boolean, name: String) {
+        val ctx = context ?: return
+        AlertDialog.Builder(ctx, R.style.AlertDialogCustom)
+            .setTitle("Delete $name?")
+            .setMessage("The extension and its channels will be removed. You can install it again from its repository.")
+            .setPositiveButton(R.string.delete) { _, _ ->
+                pluginViewModel.handlePluginAction(activity, listOf(repositoryData), item.pluginWrapper, isLocal)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+            .setDefaultFocus()
     }
 
     companion object {

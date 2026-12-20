@@ -3,10 +3,12 @@ package com.lagradost.cloudstream3.ui.settings.extensions
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
+import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
@@ -18,6 +20,8 @@ import com.lagradost.cloudstream3.databinding.AddRepoInputBinding
 import com.lagradost.cloudstream3.databinding.FragmentExtensionsBinding
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.mvvm.observeNullable
+import com.lagradost.cloudstream3.plugins.PluginManager
+import com.lagradost.cloudstream3.plugins.PluginUpdateReport
 import com.lagradost.cloudstream3.plugins.RepositoryManager
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
@@ -94,25 +98,34 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
             val act = activity ?: return@setOnClickListener
             showToast(R.string.check_for_update, Toast.LENGTH_SHORT)
             ioSafe {
-                val updatedPlugins = com.lagradost.cloudstream3.plugins.PluginManager
-                    .checkAndUpdateOnlinePlugins(act, forceRefresh = true)
-                if (updatedPlugins.isNotEmpty()) {
-                    extensionViewModel.loadStats()
-                    extensionViewModel.loadRepositories()
-                }
+                val report = PluginManager.checkAndUpdateOnlinePlugins(act, forceRefresh = true)
+                main { applyUpdateReport(report) }
                 val appUpdateFound = act.runAutoUpdate()
-                if (!appUpdateFound) {
-                    val msg = if (updatedPlugins.isNotEmpty()) {
-                        "Updated ${updatedPlugins.joinToString(", ")} · App is up to date"
-                    } else {
-                        "App and extensions are up to date"
+                when {
+                    // Failures get a dialog with the reason for each extension.
+                    report.hasProblems -> PluginUpdateFeedback.showReport(act, report) {
+                        runManualExtensionUpdate()
                     }
-                    showToast(msg, Toast.LENGTH_SHORT)
-                } else if (updatedPlugins.isNotEmpty()) {
-                    showToast("Updated ${updatedPlugins.joinToString(", ")}", Toast.LENGTH_SHORT)
+
+                    !appUpdateFound -> {
+                        val msg = if (report.updated.isNotEmpty()) {
+                            "${report.shortSummary()} · App is up to date"
+                        } else {
+                            "App and extensions are up to date"
+                        }
+                        showToast(msg, Toast.LENGTH_SHORT)
+                    }
+
+                    report.updated.isNotEmpty() -> showToast(report.shortSummary(), Toast.LENGTH_LONG)
                 }
             }
         }
+
+        binding.updateExtensionsButton.setOnClickListener {
+            runManualExtensionUpdate()
+        }
+        showLastUpdateStatus()
+        refreshAvailableExtensionUpdates()
 
         binding.installedPluginsCard.setOnClickListener {
             findNavController().navigate(
@@ -226,6 +239,98 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
         }
 
         reloadRepositories()
+    }
+
+    private var manualUpdateRunning = false
+
+    /** Manual "Update extensions": re-fetches every repository and installs newer versions now. */
+    private fun runManualExtensionUpdate() {
+        val act = activity ?: return
+        if (manualUpdateRunning) {
+            showToast("Extension update already running…", Toast.LENGTH_SHORT)
+            return
+        }
+        manualUpdateRunning = true
+        binding?.updateExtensionsStatus?.text = "Checking repositories and downloading updates…"
+        binding?.updateExtensionsBadge?.isVisible = false
+        ioSafe {
+            try {
+                val report = PluginManager.checkAndUpdateOnlinePlugins(act, forceRefresh = true)
+                main { applyUpdateReport(report) }
+                if (report.hasProblems || report.updated.isNotEmpty() || report.installedCount == 0) {
+                    PluginUpdateFeedback.showReport(act, report) { runManualExtensionUpdate() }
+                } else {
+                    showToast(report.shortSummary(), Toast.LENGTH_SHORT)
+                }
+            } finally {
+                manualUpdateRunning = false
+            }
+        }
+    }
+
+    private fun applyUpdateReport(report: PluginUpdateReport) {
+        if (report.updated.isNotEmpty()) {
+            extensionViewModel.loadStats()
+            extensionViewModel.loadRepositories()
+        }
+        showLastUpdateStatus()
+        val binding = binding ?: return
+        binding.updateExtensionsBadge.isVisible = report.installedCount > 0
+        binding.updateExtensionsBadge.text = when {
+            report.failed.isNotEmpty() -> "Failed"
+            report.updated.isNotEmpty() -> "Updated"
+            else -> "Up to date"
+        }
+        binding.updateExtensionsBadge.setTextColor(
+            ContextCompat.getColor(
+                binding.root.context,
+                if (report.failed.isNotEmpty()) R.color.obsidian_danger else R.color.obsidian_accent
+            )
+        )
+    }
+
+    /** Shows when the last manual or automatic update ran and what it did. */
+    private fun showLastUpdateStatus() {
+        val binding = binding ?: return
+        val status = PluginManager.getLastUpdateStatus() ?: return
+        val time = DateUtils.getRelativeTimeSpanString(
+            status.checkedAt,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS
+        )
+        val kind = if (status.automatic) "Auto" else "Manual"
+        binding.updateExtensionsStatus.text = "$kind check $time · ${status.summary}"
+        binding.updateExtensionsStatus.setTextColor(
+            ContextCompat.getColor(
+                binding.root.context,
+                if (status.failed) R.color.obsidian_danger else R.color.obsidian_text_secondary
+            )
+        )
+    }
+
+    /** Quietly looks for newer versions (no download) so the row can say "1 update" before a click. */
+    private fun refreshAvailableExtensionUpdates() {
+        val ctx = context?.applicationContext ?: return
+        ioSafe {
+            val available = PluginManager.findAvailableUpdates(ctx)
+            main {
+                if (manualUpdateRunning) return@main
+                val binding = binding ?: return@main
+                if (available.isEmpty()) return@main
+                binding.updateExtensionsBadge.isVisible = true
+                binding.updateExtensionsBadge.text =
+                    if (available.size == 1) "1 update" else "${available.size} updates"
+                binding.updateExtensionsBadge.setTextColor(
+                    ContextCompat.getColor(binding.root.context, R.color.obsidian_accent)
+                )
+                binding.updateExtensionsStatus.setTextColor(
+                    ContextCompat.getColor(binding.root.context, R.color.obsidian_text)
+                )
+                binding.updateExtensionsStatus.text = "Available: " + available.joinToString(", ") {
+                    "${it.name} ${it.versionText}"
+                } + " · Select to install"
+            }
+        }
     }
 
     private fun openAddRepositoryDialog() {
