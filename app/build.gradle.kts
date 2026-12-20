@@ -196,8 +196,6 @@ dependencies {
 
     // Media3 (ExoPlayer — Live HLS/DASH/MP4 + OkHttp)
     implementation(libs.bundles.media3)
-    // FFmpeg software decoders (e.g. MPEG-2 video) used only when the TV has no hardware decoder
-    implementation(libs.nextlib.media3ext)
 
     // Networking & Plugin ABI
     implementation(libs.nicehttp)

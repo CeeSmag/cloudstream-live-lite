@@ -24,6 +24,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,7 +37,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.R
@@ -64,7 +64,6 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.UIHelper.hideSystemUI
 import com.lagradost.cloudstream3.utils.UIHelper.showSystemUI
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
@@ -76,8 +75,6 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         private const val ZAP_DEBOUNCE_MS = 250L
         private const val ZAP_TOAST_MS = 1_500L
         private const val BUFFERING_STALL_TIMEOUT_MS = 14_000L
-        /** Before the first frame: a server that has not delivered anything by now is treated as offline. */
-        private const val INITIAL_CONNECT_TIMEOUT_MS = 9_000L
         private const val MAX_LIVE_RECOVERIES = 4
 
         /** Stream URLs whose video this TV cannot decode (e.g. MPEG-2), tried last on later visits. */
@@ -122,14 +119,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     private val links = mutableListOf<ExtractorLink>()
     private var currentLinkIndex = 0
-    // Read by ExoPlayer's loader thread in the retry policy.
-    @Volatile
     private var hasStartedPlayingCurrentLink = false
     /** Link indices already tried for the current channel. */
     private val triedLinks = mutableSetOf<Int>()
-    /** Parallel reachability results by link index (main thread only). */
-    private val probeResults = mutableMapOf<Int, StreamProbe.Result>()
-    private var probeJob: Job? = null
     /** Links that play only audio because their video codec is unsupported here: index → codec name. */
     private val unsupportedVideoLinks = mutableMapOf<Int, String>()
     /** An audio-only link kept as a last resort when no other source works. */
@@ -157,6 +149,33 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private val pendingZapRunnable = Runnable {
         reloadChannelLinks(clearCache = false)
     }
+    /** Diagnostics: which decoders a stream got, and whether video frames are actually rendered. */
+    private val decoderLogListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long
+        ) {
+            Log.i(TAG, "Video decoder for link #$currentLinkIndex: $decoderName")
+        }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long
+        ) {
+            Log.i(TAG, "Audio decoder for link #$currentLinkIndex: $decoderName")
+        }
+    }
+    private val logDecoderCountersRunnable = Runnable {
+        val player = exoPlayer ?: return@Runnable
+        val counters = player.videoDecoderCounters ?: return@Runnable
+        counters.ensureUpdated()
+        Log.i(
+            TAG,
+            "Video frames after 5s on link #$currentLinkIndex: rendered=${counters.renderedOutputBufferCount} " +
+                    "dropped=${counters.droppedBufferCount} format=${player.videoFormat?.sampleMimeType}"
+        )
+    }
+
     private val bufferingWatchdogRunnable = Runnable {
         handleBufferingStall()
     }
@@ -215,11 +234,17 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 cause is java.net.UnknownHostException ->
                 "Channel Offline" to "Could not connect to this channel's stream server (offline or blocked)."
 
+            // The server sent something that is not a valid stream: a source problem, not the TV.
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                "Stream Unavailable" to "The channel's server sent a broken or invalid stream playlist."
+
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                 error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ->
-                "Stream Format Error" to "This channel's stream format could not be played on this device."
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ->
+                "Stream Format Error" to "This channel's video or audio format could not be decoded on this device (${error.errorCodeName.lowercase().replace('_', ' ')})."
 
             else ->
                 "Stream Unavailable" to "Unable to play this channel right now (${error.errorCodeName.lowercase().replace('_', ' ')})."
@@ -252,8 +277,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private fun scheduleBufferingWatchdog() {
         uiHandler.removeCallbacks(bufferingWatchdogRunnable)
         if (!userPaused) {
-            val delay = if (hasStartedPlayingCurrentLink) BUFFERING_STALL_TIMEOUT_MS else INITIAL_CONNECT_TIMEOUT_MS
-            uiHandler.postDelayed(bufferingWatchdogRunnable, delay)
+            uiHandler.postDelayed(bufferingWatchdogRunnable, BUFFERING_STALL_TIMEOUT_MS)
         }
     }
 
@@ -271,6 +295,10 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 }
 
                 Player.STATE_READY -> {
+                    if (!hasStartedPlayingCurrentLink) {
+                        uiHandler.removeCallbacks(logDecoderCountersRunnable)
+                        uiHandler.postDelayed(logDecoderCountersRunnable, 5_000L)
+                    }
                     b.playerLoading.isVisible = false
                     hideStreamError()
                     cancelBufferingWatchdog()
@@ -301,15 +329,16 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            // Video present but not selected = the TV has no decoder for it; ExoPlayer then plays
-            // audio over a black screen without reporting any error.
-            if (tracks.isEmpty || !tracks.containsType(C.TRACK_TYPE_VIDEO)) return
+            // Only flag unsupported video when track selection has completed (audio already selected)
+            // and EVERY video group reports unsupported by the device (e.g. MPEG-2 on TVs without an
+            // MPEG-2 decoder). Never trigger on transient HLS preparation states or supported H.264/HEVC.
+            if (tracks.isEmpty) return
+            if (!tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return
             if (tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
-            val videoMime = tracks.groups
-                .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
-                ?.takeIf { it.length > 0 }
-                ?.getTrackFormat(0)
-                ?.sampleMimeType
+            val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
+            if (videoGroups.isEmpty()) return
+            if (videoGroups.any { it.isSupported(true) }) return
+            val videoMime = videoGroups.first().getTrackFormat(0).sampleMimeType
             handleUnsupportedVideo(friendlyVideoCodec(videoMime))
         }
 
@@ -335,9 +364,10 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     cause is BehindLiveWindowException ||
                     cause is HlsPlaylistTracker.PlaylistStuckException
 
-            // Only a stream that was already playing is re-prepared; a link that never started has
-            // already had its quick retry in the load policy, so move straight to the next mirror.
-            if (isLiveRecoverable && hasStartedPlayingCurrentLink && liveRecoveryAttempts < MAX_LIVE_RECOVERIES) {
+            // Fail fast on definitive errors (401/403/404/410/451, unknown host);
+            // otherwise recover once on cold start or up to MAX_LIVE_RECOVERIES mid-stream.
+            val maxRetries = if (hasStartedPlayingCurrentLink) MAX_LIVE_RECOVERIES else 1
+            if (isLiveRecoverable && !isDefinitiveLoadError(error) && liveRecoveryAttempts < maxRetries) {
                 liveRecoveryAttempts++
                 exoPlayer?.let { p ->
                     p.seekToDefaultPosition()
@@ -354,7 +384,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             }
 
             releasePlayer()
-            val (errTitle, errMsg) = describeAllLinksFailed() ?: describePlaybackError(error)
+            val (errTitle, errMsg) = describePlaybackError(error)
             showStreamError(errTitle, errMsg)
         }
     }
@@ -1034,8 +1064,6 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         liveRecoveryAttempts = 0
         stallRecoveryAttempts = 0
         triedLinks.clear()
-        probeResults.clear()
-        probeJob?.cancel()
         unsupportedVideoLinks.clear()
         audioOnlyFallbackLink = null
         audioOnlyFallbackUsed = false
@@ -1069,7 +1097,6 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 } else {
                     currentLinkIndex = 0
                     playLinkAt(0)
-                    startProbes(ticket)
                 }
             }
         }
@@ -1114,17 +1141,11 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
 
-            // Tolerant retries once a stream plays (jittery public IPTV chunks), but before the first
-            // frame only one quick retry, and none at all for answers that never change (403, 404…).
+            // Tolerant retry policy for jittery public IPTV HLS/DASH chunks, while failing fast
+            // on definitive errors (401/403/404/410/451, unknown host) so backup mirrors switch quickly.
             val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(5) {
-                override fun getMinimumLoadableRetryCount(dataType: Int): Int =
-                    if (hasStartedPlayingCurrentLink) 5 else 1
-
                 override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                     if (isDefinitiveLoadError(loadErrorInfo.exception)) return C.TIME_UNSET
-                    if (!hasStartedPlayingCurrentLink) {
-                        return if (loadErrorInfo.errorCount <= 1) 400L else C.TIME_UNSET
-                    }
                     return when (loadErrorInfo.errorCount) {
                         1 -> 500L
                         2 -> 1_000L
@@ -1169,10 +1190,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 )
             }
 
-            // Hardware decoders first; NextLib's FFmpeg decoders only take formats the TV cannot
-            // decode itself (e.g. MPEG-2 video, which many Android TVs lack).
-            val renderersFactory = NextRenderersFactory(ctx)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            // Pure stock Media3 hardware-first renderers (with Android MediaCodec fallback enabled).
+            val renderersFactory = DefaultRenderersFactory(ctx)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
                 .setEnableDecoderFallback(true)
 
             val audioAttributes = AudioAttributes.Builder()
@@ -1219,6 +1239,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 .build()
 
             player.addListener(playerListener)
+            player.addAnalyticsListener(decoderLogListener)
             LiveHelper.registerPlayer(player)
             binding?.exoPlayerView?.player = player
             exoPlayer = player
@@ -1261,8 +1282,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val labels = links.mapIndexed { idx, link ->
             val q = Qualities.getStringByInt(link.quality)
             val suffix = if (q.isNotBlank() && !link.name.contains(q, ignoreCase = true)) " ($q)" else ""
-            val status = unsupportedVideoLinks[idx]?.let { "  ✗ audio only ($it video not supported)" }
-                ?: probeResults[idx]?.let { "  ${it.label}" } ?: ""
+            val status = unsupportedVideoLinks[idx]?.let { "  ✗ audio only ($it video not supported)" } ?: ""
             "${idx + 1}. ${link.name.ifBlank { link.source }}$suffix$status"
         }.toTypedArray()
 
@@ -1288,55 +1308,13 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         return chain.any { it is java.net.UnknownHostException }
     }
 
-    /** Next mirror: untried, not known dead; ones the probe confirmed first, slow ones last. */
-    private fun nextLinkToTry(): Int? {
-        val candidates = links.indices.filter { it !in triedLinks && probeResults[it]?.isDead != true }
-        return candidates.firstOrNull { probeResults[it]?.ok == true }
-            ?: candidates.firstOrNull { probeResults[it] == null }
-            ?: candidates.firstOrNull()
-    }
+    /** Next untried mirror for the current channel. */
+    private fun nextLinkToTry(): Int? = links.indices.firstOrNull { it !in triedLinks }
 
     private fun switchToNextLink() {
         val next = nextLinkToTry() ?: return
         showZapToast("Switching to backup stream (${next + 1}/${links.size})…")
         playLinkAt(next)
-    }
-
-    /** Checks every mirror at once so dead ones are skipped and an all-dead channel fails in seconds. */
-    private fun startProbes(ticket: Int) {
-        val ctx = context ?: return
-        probeJob?.cancel()
-        val snapshot = links.toList()
-        if (snapshot.isEmpty()) return
-        val client = StreamProbe.buildClient(buildStreamingClient(ctx))
-        probeJob = ioSafe {
-            snapshot.forEachIndexed { index, link ->
-                launch {
-                    val userAgent = link.getAllHeaders().entries
-                        .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value ?: USER_AGENT
-                    val result = StreamProbe.probe(client, link, userAgent)
-                    main {
-                        if (ticket != loadGeneration || !isAdded) return@main
-                        onProbeResult(index, result)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun onProbeResult(index: Int, result: StreamProbe.Result) {
-        probeResults[index] = result
-        Log.i(TAG, "Probe link #$index: ${result.kind} ${result.httpCode ?: ""}")
-        if (hasStartedPlayingCurrentLink || binding?.playerErrorOverlay?.isVisible == true) return
-
-        if (links.indices.all { probeResults[it]?.isDead == true }) {
-            releasePlayer()
-            describeAllLinksFailed()?.let { (title, message) -> showStreamError(title, message) }
-            return
-        }
-        if (index == currentLinkIndex && result.isDead && nextLinkToTry() != null) {
-            switchToNextLink()
-        }
     }
 
     private fun handleUnsupportedVideo(codec: String) {
@@ -1378,35 +1356,13 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         )
     }
 
-    /** One clear message when every mirror is known dead, based on the most common reason. */
-    private fun describeAllLinksFailed(): Pair<String, String>? {
-        if (links.isEmpty() || !links.indices.all { probeResults[it]?.isDead == true }) return null
-        val results = links.indices.mapNotNull { probeResults[it] }
-        val kind = results.groupingBy { it.kind }.eachCount().maxByOrNull { it.value }?.key ?: return null
-        val code = results.firstOrNull { it.kind == kind }?.httpCode
-        val streams = if (links.size == 1) "This channel's stream is" else "All ${links.size} streams for this channel are"
-        return when (kind) {
-            StreamProbe.Kind.RESTRICTED -> "Stream Restricted" to
-                    "$streams geo-blocked or restricted by the broadcaster${code?.let { " (HTTP $it)" } ?: ""}."
-
-            StreamProbe.Kind.GONE -> "Stream Unavailable" to
-                    "$streams no longer available on the server${code?.let { " (HTTP $it)" } ?: ""}."
-
-            StreamProbe.Kind.SERVER_ERROR -> "Channel Server Error" to
-                    "The channel's streaming server returned an error${code?.let { " (HTTP $it)" } ?: ""}."
-
-            StreamProbe.Kind.BAD_RESPONSE -> "Stream Unavailable" to
-                    "The server sent a web page instead of video (link moved or blocked)."
-
-            else -> "Channel Offline" to "Could not connect to this channel's stream server (offline or blocked)."
-        }
-    }
-
     private fun releasePlayer() {
         cancelBufferingWatchdog()
+        uiHandler.removeCallbacks(logDecoderCountersRunnable)
         exoPlayer?.let { player ->
             LiveHelper.unregisterPlayer(player)
             player.removeListener(playerListener)
+            player.removeAnalyticsListener(decoderLogListener)
             binding?.exoPlayerView?.player = null
             player.release()
         }
@@ -1452,7 +1408,6 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         uiHandler.removeCallbacks(pendingZapRunnable)
         cancelBufferingWatchdog()
         loadLinksJob?.cancel()
-        probeJob?.cancel()
         if (CommonActivity.keyEventListener === playerKeyListener) {
             CommonActivity.keyEventListener = null
         }
