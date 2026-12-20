@@ -76,6 +76,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         private const val ZAP_TOAST_MS = 1_500L
         private const val BUFFERING_STALL_TIMEOUT_MS = 14_000L
         private const val MAX_LIVE_RECOVERIES = 4
+        /** Media3's native player User-Agent — avoids 403 blocks from IPTV CDNs that reject desktop browser UAs. */
+        private const val MEDIA3_USER_AGENT = "AndroidXMedia3/1.9.3"
 
         /** Stream URLs whose video this TV cannot decode (e.g. MPEG-2), tried last on later visits. */
         private val unsupportedVideoUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -120,6 +122,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private val links = mutableListOf<ExtractorLink>()
     private var currentLinkIndex = 0
     private var hasStartedPlayingCurrentLink = false
+    private var currentLinkUserAgent = MEDIA3_USER_AGENT
+    private var triedAlternateUserAgent = false
     /** Link indices already tried for the current channel. */
     private val triedLinks = mutableSetOf<Int>()
     /** Links that play only audio because their video codec is unsupported here: index → codec name. */
@@ -353,6 +357,18 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         override fun onPlayerError(error: PlaybackException) {
             cancelBufferingWatchdog()
             Log.w(TAG, "Playback error on link #$currentLinkIndex: ${error.errorCodeName}", error)
+
+            // Some IPTV CDNs reject desktop browser User-Agents with 403 while others reject player UAs.
+            // On a cold-start 403, try the alternate User-Agent once before failing over to another mirror.
+            val httpStatus = generateSequence(error as Throwable) { it.cause }
+                .take(8)
+                .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
+            if (httpStatus == 403 && !hasStartedPlayingCurrentLink && !triedAlternateUserAgent) {
+                val altUa = if (currentLinkUserAgent == MEDIA3_USER_AGENT) USER_AGENT else MEDIA3_USER_AGENT
+                Log.i(TAG, "HTTP 403 on link #$currentLinkIndex; retrying once with alternate User-Agent")
+                playLinkAt(currentLinkIndex, userAgentOverride = altUa)
+                return
+            }
 
             val cause = error.cause
             val isLiveRecoverable =
@@ -1102,11 +1118,12 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         }
     }
 
-    private fun playLinkAt(index: Int) {
+    private fun playLinkAt(index: Int, userAgentOverride: String? = null) {
         val ctx = context ?: return
         val link = links.getOrNull(index) ?: return
 
         hasStartedPlayingCurrentLink = false
+        triedAlternateUserAgent = userAgentOverride != null
         liveRecoveryAttempts = 0
         stallRecoveryAttempts = 0
         currentLinkIndex = index
@@ -1128,8 +1145,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
         try {
             val headers = link.getAllHeaders().toMutableMap()
-            val userAgent = headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value
-                ?: USER_AGENT
+            val explicitUa = headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value
+            val userAgent = userAgentOverride ?: explicitUa ?: MEDIA3_USER_AGENT
+            currentLinkUserAgent = userAgent
             headers.keys.removeAll { it.equals("user-agent", ignoreCase = true) }
 
             // Dedicated streaming OkHttpClient: zero disk-cache thrashing + warm keep-alive sockets
