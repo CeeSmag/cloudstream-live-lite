@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -78,6 +79,20 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         private const val INITIAL_CONNECT_TIMEOUT_MS = 9_000L
         private const val MAX_LIVE_RECOVERIES = 4
 
+        /** Stream URLs whose video this TV cannot decode (e.g. MPEG-2), tried last on later visits. */
+        private val unsupportedVideoUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        private fun friendlyVideoCodec(mime: String?): String = when (mime) {
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            MimeTypes.VIDEO_H265 -> "HEVC (H.265)"
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+            null -> "unknown"
+            else -> mime.substringAfter('/').uppercase()
+        }
+
         @Volatile
         private var lastGenerator: RepoLinkGenerator? = null
 
@@ -114,6 +129,11 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     /** Parallel reachability results by link index (main thread only). */
     private val probeResults = mutableMapOf<Int, StreamProbe.Result>()
     private var probeJob: Job? = null
+    /** Links that play only audio because their video codec is unsupported here: index → codec name. */
+    private val unsupportedVideoLinks = mutableMapOf<Int, String>()
+    /** An audio-only link kept as a last resort when no other source works. */
+    private var audioOnlyFallbackLink: Int? = null
+    private var audioOnlyFallbackUsed = false
     private var liveRecoveryAttempts = 0
     private var stallRecoveryAttempts = 0
     private var currentResizeIdx = 0
@@ -206,6 +226,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     }
 
     private fun showStreamError(title: String, message: String) {
+        if (tryAudioOnlyFallback()) return
         val b = binding ?: return
         cancelBufferingWatchdog()
         uiHandler.removeCallbacks(hideControlsRunnable)
@@ -276,6 +297,19 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     updatePlayPauseIcon()
                 }
             }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            // Video present but not selected = the TV has no decoder for it; ExoPlayer then plays
+            // audio over a black screen without reporting any error.
+            if (tracks.isEmpty || !tracks.containsType(C.TRACK_TYPE_VIDEO)) return
+            if (tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
+            val videoMime = tracks.groups
+                .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+                ?.takeIf { it.length > 0 }
+                ?.getTrackFormat(0)
+                ?.sampleMimeType
+            handleUnsupportedVideo(friendlyVideoCodec(videoMime))
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1001,6 +1035,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         triedLinks.clear()
         probeResults.clear()
         probeJob?.cancel()
+        unsupportedVideoLinks.clear()
+        audioOnlyFallbackLink = null
+        audioOnlyFallbackUsed = false
 
         val activeGen = generator ?: return
         val entry = activeGen.currentEntry ?: return
@@ -1017,6 +1054,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 synchronized(found) { found.add(link) }
             }
             val sorted = found.sortedByDescending { it.quality }
+                .sortedBy { unsupportedVideoUrls.containsKey(it.url) }
             main {
                 if (!isAdded || binding == null || ticket != loadGeneration) return@main
                 links.clear()
@@ -1220,7 +1258,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val labels = links.mapIndexed { idx, link ->
             val q = Qualities.getStringByInt(link.quality)
             val suffix = if (q.isNotBlank() && !link.name.contains(q, ignoreCase = true)) " ($q)" else ""
-            val status = probeResults[idx]?.let { "  ${it.label}" } ?: ""
+            val status = unsupportedVideoLinks[idx]?.let { "  ✗ audio only ($it video not supported)" }
+                ?: probeResults[idx]?.let { "  ${it.label}" } ?: ""
             "${idx + 1}. ${link.name.ifBlank { link.source }}$suffix$status"
         }.toTypedArray()
 
@@ -1295,6 +1334,45 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         if (index == currentLinkIndex && result.isDead && nextLinkToTry() != null) {
             switchToNextLink()
         }
+    }
+
+    private fun handleUnsupportedVideo(codec: String) {
+        val index = currentLinkIndex
+        if (unsupportedVideoLinks.containsKey(index)) return
+        val link = links.getOrNull(index) ?: return
+        Log.w(TAG, "Link #$index has unsupported $codec video; audio only")
+        unsupportedVideoLinks[index] = codec
+        unsupportedVideoUrls[link.url] = codec
+
+        if (nextLinkToTry() != null) {
+            if (!audioOnlyFallbackUsed && audioOnlyFallbackLink == null) audioOnlyFallbackLink = index
+            showZapToast("This TV can't play $codec video — switching source…")
+            switchToNextLink()
+        } else {
+            showAudioOnlyNotice(codec)
+        }
+    }
+
+    /** Called before an error card: rather than nothing, play the source that at least has sound. */
+    private fun tryAudioOnlyFallback(): Boolean {
+        val index = audioOnlyFallbackLink ?: return false
+        if (audioOnlyFallbackUsed || links.getOrNull(index) == null) return false
+        audioOnlyFallbackUsed = true
+        audioOnlyFallbackLink = null
+        playLinkAt(index)
+        unsupportedVideoLinks[index]?.let { showAudioOnlyNotice(it) }
+        return true
+    }
+
+    private fun showAudioOnlyNotice(codec: String) {
+        binding?.playerStreamSubtitle?.text = buildString {
+            append(binding?.playerStreamSubtitle?.text ?: "")
+            append(" · audio only")
+        }
+        showToast(
+            "Audio only: this TV can't decode this channel's $codec video, and no other source works.",
+            Toast.LENGTH_LONG
+        )
     }
 
     /** One clear message when every mirror is known dead, based on the most common reason. */
