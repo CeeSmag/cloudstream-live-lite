@@ -62,6 +62,7 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.UIHelper.hideSystemUI
 import com.lagradost.cloudstream3.utils.UIHelper.showSystemUI
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
@@ -73,6 +74,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         private const val ZAP_DEBOUNCE_MS = 250L
         private const val ZAP_TOAST_MS = 1_500L
         private const val BUFFERING_STALL_TIMEOUT_MS = 14_000L
+        /** Before the first frame: a server that has not delivered anything by now is treated as offline. */
+        private const val INITIAL_CONNECT_TIMEOUT_MS = 9_000L
         private const val MAX_LIVE_RECOVERIES = 4
 
         @Volatile
@@ -103,10 +106,16 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
 
     private val links = mutableListOf<ExtractorLink>()
     private var currentLinkIndex = 0
+    // Read by ExoPlayer's loader thread in the retry policy.
+    @Volatile
     private var hasStartedPlayingCurrentLink = false
+    /** Link indices already tried for the current channel. */
+    private val triedLinks = mutableSetOf<Int>()
+    /** Parallel reachability results by link index (main thread only). */
+    private val probeResults = mutableMapOf<Int, StreamProbe.Result>()
+    private var probeJob: Job? = null
     private var liveRecoveryAttempts = 0
     private var stallRecoveryAttempts = 0
-    private var failedLinksTried = 0
     private var currentResizeIdx = 0
     private var userPaused = false
     private var loadGeneration = 0
@@ -135,7 +144,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val player = exoPlayer ?: return
         if (userPaused || player.playbackState != Player.STATE_BUFFERING) return
 
-        Log.w(TAG, "Stream stalled in BUFFERING for ${BUFFERING_STALL_TIMEOUT_MS}ms (attempt #$stallRecoveryAttempts)")
+        Log.w(TAG, "Stream stalled in BUFFERING (started=$hasStartedPlayingCurrentLink, attempt #$stallRecoveryAttempts)")
         if (hasStartedPlayingCurrentLink && stallRecoveryAttempts < 2) {
             stallRecoveryAttempts++
             player.seekToDefaultPosition()
@@ -146,11 +155,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             return
         }
 
-        if (links.size > 1 && failedLinksTried + 1 < links.size) {
-            failedLinksTried++
-            currentLinkIndex = (currentLinkIndex + 1) % links.size
-            showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
-            playLinkAt(currentLinkIndex)
+        if (nextLinkToTry() != null) {
+            switchToNextLink()
         } else if (!hasStartedPlayingCurrentLink) {
             // Initial connect timed out / hung indefinitely — show clear offline feedback instead of spinning forever
             releasePlayer()
@@ -224,7 +230,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
     private fun scheduleBufferingWatchdog() {
         uiHandler.removeCallbacks(bufferingWatchdogRunnable)
         if (!userPaused) {
-            uiHandler.postDelayed(bufferingWatchdogRunnable, BUFFERING_STALL_TIMEOUT_MS)
+            val delay = if (hasStartedPlayingCurrentLink) BUFFERING_STALL_TIMEOUT_MS else INITIAL_CONNECT_TIMEOUT_MS
+            uiHandler.postDelayed(bufferingWatchdogRunnable, delay)
         }
     }
 
@@ -293,9 +300,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     cause is BehindLiveWindowException ||
                     cause is HlsPlaylistTracker.PlaylistStuckException
 
-            // If stream was already playing, retry up to MAX_LIVE_RECOVERIES; on initial dead connect, fail fast
-            val maxRetries = if (hasStartedPlayingCurrentLink) MAX_LIVE_RECOVERIES else 1
-            if (isLiveRecoverable && liveRecoveryAttempts < maxRetries) {
+            // Only a stream that was already playing is re-prepared; a link that never started has
+            // already had its quick retry in the load policy, so move straight to the next mirror.
+            if (isLiveRecoverable && hasStartedPlayingCurrentLink && liveRecoveryAttempts < MAX_LIVE_RECOVERIES) {
                 liveRecoveryAttempts++
                 exoPlayer?.let { p ->
                     p.seekToDefaultPosition()
@@ -306,15 +313,13 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 return
             }
 
-            if (links.size > 1 && failedLinksTried + 1 < links.size) {
-                failedLinksTried++
-                currentLinkIndex = (currentLinkIndex + 1) % links.size
-                showZapToast("Switching to backup stream (${currentLinkIndex + 1}/${links.size})…")
-                playLinkAt(currentLinkIndex)
+            if (nextLinkToTry() != null) {
+                switchToNextLink()
                 return
             }
 
-            val (errTitle, errMsg) = describePlaybackError(error)
+            releasePlayer()
+            val (errTitle, errMsg) = describeAllLinksFailed() ?: describePlaybackError(error)
             showStreamError(errTitle, errMsg)
         }
     }
@@ -993,7 +998,9 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         hasStartedPlayingCurrentLink = false
         liveRecoveryAttempts = 0
         stallRecoveryAttempts = 0
-        failedLinksTried = 0
+        triedLinks.clear()
+        probeResults.clear()
+        probeJob?.cancel()
 
         val activeGen = generator ?: return
         val entry = activeGen.currentEntry ?: return
@@ -1023,6 +1030,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                 } else {
                     currentLinkIndex = 0
                     playLinkAt(0)
+                    startProbes(ticket)
                 }
             }
         }
@@ -1035,6 +1043,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         hasStartedPlayingCurrentLink = false
         liveRecoveryAttempts = 0
         stallRecoveryAttempts = 0
+        currentLinkIndex = index
+        triedLinks += index
         releasePlayer()
 
         binding?.playerLoading?.isVisible = true
@@ -1065,9 +1075,17 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
                     }
                 }
 
-            // Tolerant retry policy for jittery public IPTV HLS/DASH chunks
+            // Tolerant retries once a stream plays (jittery public IPTV chunks), but before the first
+            // frame only one quick retry, and none at all for answers that never change (403, 404…).
             val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(5) {
+                override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+                    if (hasStartedPlayingCurrentLink) 5 else 1
+
                 override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                    if (isDefinitiveLoadError(loadErrorInfo.exception)) return C.TIME_UNSET
+                    if (!hasStartedPlayingCurrentLink) {
+                        return if (loadErrorInfo.errorCount <= 1) 400L else C.TIME_UNSET
+                    }
                     return when (loadErrorInfo.errorCount) {
                         1 -> 500L
                         2 -> 1_000L
@@ -1182,10 +1200,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             scheduleBufferingWatchdog()
         } catch (t: Throwable) {
             logError(t)
-            if (links.size > 1 && failedLinksTried + 1 < links.size) {
-                failedLinksTried++
-                currentLinkIndex = (currentLinkIndex + 1) % links.size
-                playLinkAt(currentLinkIndex)
+            if (nextLinkToTry() != null) {
+                switchToNextLink()
             } else {
                 showStreamError(
                     title = "Stream Unavailable",
@@ -1204,7 +1220,8 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         val labels = links.mapIndexed { idx, link ->
             val q = Qualities.getStringByInt(link.quality)
             val suffix = if (q.isNotBlank() && !link.name.contains(q, ignoreCase = true)) " ($q)" else ""
-            "${idx + 1}. ${link.name.ifBlank { link.source }}$suffix"
+            val status = probeResults[idx]?.let { "  ${it.label}" } ?: ""
+            "${idx + 1}. ${link.name.ifBlank { link.source }}$suffix$status"
         }.toTypedArray()
 
         AlertDialog.Builder(ctx)
@@ -1220,6 +1237,88 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
             .setNegativeButton(R.string.cancel, null)
             .show()
             .setDefaultFocus()
+    }
+
+    private fun isDefinitiveLoadError(e: Throwable): Boolean {
+        val chain = generateSequence(e) { it.cause }.take(8).toList()
+        val code = chain.firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
+        if (code != null && code in setOf(401, 403, 404, 410, 451)) return true
+        return chain.any { it is java.net.UnknownHostException }
+    }
+
+    /** Next mirror: untried, not known dead; ones the probe confirmed first, slow ones last. */
+    private fun nextLinkToTry(): Int? {
+        val candidates = links.indices.filter { it !in triedLinks && probeResults[it]?.isDead != true }
+        return candidates.firstOrNull { probeResults[it]?.ok == true }
+            ?: candidates.firstOrNull { probeResults[it] == null }
+            ?: candidates.firstOrNull()
+    }
+
+    private fun switchToNextLink() {
+        val next = nextLinkToTry() ?: return
+        showZapToast("Switching to backup stream (${next + 1}/${links.size})…")
+        playLinkAt(next)
+    }
+
+    /** Checks every mirror at once so dead ones are skipped and an all-dead channel fails in seconds. */
+    private fun startProbes(ticket: Int) {
+        val ctx = context ?: return
+        probeJob?.cancel()
+        val snapshot = links.toList()
+        if (snapshot.isEmpty()) return
+        val client = StreamProbe.buildClient(buildStreamingClient(ctx))
+        probeJob = ioSafe {
+            snapshot.forEachIndexed { index, link ->
+                launch {
+                    val userAgent = link.getAllHeaders().entries
+                        .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value ?: USER_AGENT
+                    val result = StreamProbe.probe(client, link, userAgent)
+                    main {
+                        if (ticket != loadGeneration || !isAdded) return@main
+                        onProbeResult(index, result)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onProbeResult(index: Int, result: StreamProbe.Result) {
+        probeResults[index] = result
+        Log.i(TAG, "Probe link #$index: ${result.kind} ${result.httpCode ?: ""}")
+        if (hasStartedPlayingCurrentLink || binding?.playerErrorOverlay?.isVisible == true) return
+
+        if (links.indices.all { probeResults[it]?.isDead == true }) {
+            releasePlayer()
+            describeAllLinksFailed()?.let { (title, message) -> showStreamError(title, message) }
+            return
+        }
+        if (index == currentLinkIndex && result.isDead && nextLinkToTry() != null) {
+            switchToNextLink()
+        }
+    }
+
+    /** One clear message when every mirror is known dead, based on the most common reason. */
+    private fun describeAllLinksFailed(): Pair<String, String>? {
+        if (links.isEmpty() || !links.indices.all { probeResults[it]?.isDead == true }) return null
+        val results = links.indices.mapNotNull { probeResults[it] }
+        val kind = results.groupingBy { it.kind }.eachCount().maxByOrNull { it.value }?.key ?: return null
+        val code = results.firstOrNull { it.kind == kind }?.httpCode
+        val streams = if (links.size == 1) "This channel's stream is" else "All ${links.size} streams for this channel are"
+        return when (kind) {
+            StreamProbe.Kind.RESTRICTED -> "Stream Restricted" to
+                    "$streams geo-blocked or restricted by the broadcaster${code?.let { " (HTTP $it)" } ?: ""}."
+
+            StreamProbe.Kind.GONE -> "Stream Unavailable" to
+                    "$streams no longer available on the server${code?.let { " (HTTP $it)" } ?: ""}."
+
+            StreamProbe.Kind.SERVER_ERROR -> "Channel Server Error" to
+                    "The channel's streaming server returned an error${code?.let { " (HTTP $it)" } ?: ""}."
+
+            StreamProbe.Kind.BAD_RESPONSE -> "Stream Unavailable" to
+                    "The server sent a web page instead of video (link moved or blocked)."
+
+            else -> "Channel Offline" to "Could not connect to this channel's stream server (offline or blocked)."
+        }
     }
 
     private fun releasePlayer() {
@@ -1272,6 +1371,7 @@ class GeneratorPlayer : BaseFragment<FragmentPlayerBinding>(
         uiHandler.removeCallbacks(pendingZapRunnable)
         cancelBufferingWatchdog()
         loadLinksJob?.cancel()
+        probeJob?.cancel()
         if (CommonActivity.keyEventListener === playerKeyListener) {
             CommonActivity.keyEventListener = null
         }
